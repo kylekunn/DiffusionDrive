@@ -40,7 +40,7 @@ def run_pdm_score(
     :param metric_cache_path: path to metric cache 
     :return: pandas data frame with PDMS results.
     """
-    logger.info("Building SceneLoader")
+    print("Building SceneLoader")
     metric_cache_loader = MetricCacheLoader(metric_cache_path)
     with open(submission_file_path, "rb") as f:
         agent_output_list: List[Dict[str, Trajectory]] = pickle.load(f)["predictions"]

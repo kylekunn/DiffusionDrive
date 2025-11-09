@@ -39,7 +39,7 @@ def run_pdm_score(args: List[Dict[str, Union[List[str], DictConfig]]]) -> List[D
     """
     node_id = int(os.environ.get("NODE_RANK", 0))
     thread_id = str(uuid.uuid4())
-    logger.info(f"Starting worker in thread_id={thread_id}, node_id={node_id}")
+    print(f"Starting worker in thread_id={thread_id}, node_id={node_id}")
 
     log_names = [a["log_file"] for a in args]
     tokens = [t for a in args for t in a["tokens"]]
@@ -67,7 +67,7 @@ def run_pdm_score(args: List[Dict[str, Union[List[str], DictConfig]]]) -> List[D
     tokens_to_evaluate = list(set(scene_loader.tokens) & set(metric_cache_loader.tokens))
     pdm_results: List[Dict[str, Any]] = []
     for idx, (token) in enumerate(tokens_to_evaluate):
-        logger.info(
+        print(
             f"Processing scenario {idx + 1} / {len(tokens_to_evaluate)} in thread_id={thread_id}, node_id={node_id}"
         )
         score_row: Dict[str, Any] = {"token": token, "valid": True}
@@ -127,7 +127,7 @@ def main(cfg: DictConfig) -> None:
         logger.warning(f"Missing metric cache for {num_missing_metric_cache_tokens} tokens. Skipping these tokens.")
     if num_unused_metric_cache_tokens > 0:
         logger.warning(f"Unused metric cache for {num_unused_metric_cache_tokens} tokens. Skipping these tokens.")
-    logger.info("Starting pdm scoring of %s scenarios...", str(len(tokens_to_evaluate)))
+    print("Starting pdm scoring of %s scenarios...", str(len(tokens_to_evaluate)))
     data_points = [
         {
             "cfg": cfg,
@@ -150,7 +150,7 @@ def main(cfg: DictConfig) -> None:
     timestamp = datetime.now().strftime("%Y.%m.%d.%H.%M.%S")
     pdm_score_df.to_csv(save_path / f"{timestamp}.csv")
 
-    logger.info(
+    print(
         f"""
         Finished running evaluation.
             Number of successful scenarios: {num_sucessful_scenarios}.

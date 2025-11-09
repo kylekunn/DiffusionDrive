@@ -85,20 +85,20 @@ def main(cfg: DictConfig) -> None:
     """
 
     pl.seed_everything(cfg.seed, workers=True)
-    logger.info(f"Global Seed set to {cfg.seed}")
+    print(f"Global Seed set to {cfg.seed}")
 
-    logger.info(f"Path where all results are stored: {cfg.output_dir}")
+    print(f"Path where all results are stored: {cfg.output_dir}")
 
-    logger.info("Building Agent")
+    print("Building Agent")
     agent: AbstractAgent = instantiate(cfg.agent)
 
-    logger.info("Building Lightning Module")
+    print("Building Lightning Module")
     lightning_module = AgentLightningModule(
         agent=agent,
     )
 
     if cfg.use_cache_without_dataset:
-        logger.info("Using cached data without building SceneLoader")
+        print("Using cached data without building SceneLoader")
         assert (
             not cfg.force_cache_computation
         ), "force_cache_computation must be False when using cached data without building SceneLoader"
@@ -118,19 +118,19 @@ def main(cfg: DictConfig) -> None:
             log_names=cfg.val_logs,
         )
     else:
-        logger.info("Building SceneLoader")
+        print("Building SceneLoader")
         train_data, val_data = build_datasets(cfg, agent)
 
-    logger.info("Building Datasets")
+    print("Building Datasets")
     train_dataloader = DataLoader(train_data, **cfg.dataloader.params, shuffle=True)
-    logger.info("Num training samples: %d", len(train_data))
+    print("Num training samples: %d", len(train_data))
     val_dataloader = DataLoader(val_data, **cfg.dataloader.params, shuffle=False)
-    logger.info("Num validation samples: %d", len(val_data))
+    print("Num validation samples: %d", len(val_data))
 
-    logger.info("Building Trainer")
+    print("Building Trainer")
     trainer = pl.Trainer(**cfg.trainer.params, callbacks=agent.get_training_callbacks())
 
-    logger.info("Starting Training")
+    print("Starting Training")
     trainer.fit(
         model=lightning_module,
         train_dataloaders=train_dataloader,

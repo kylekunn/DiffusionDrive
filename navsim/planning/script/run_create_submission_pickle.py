@@ -37,7 +37,7 @@ def run_test_evaluation(
             Thus, agent.requires_scene has to be False for the agent that is to be evaluated.
             """
         )
-    logger.info("Building Agent Input Loader")
+    print("Building Agent Input Loader")
     input_loader = SceneLoader(
         data_path=data_path,
         scene_filter=scene_filter,
@@ -91,7 +91,7 @@ def main(cfg: DictConfig) -> None:
     filename = os.path.join(save_path, "submission.pkl")
     with open(filename, "wb") as file:
         pickle.dump(submission, file)
-    logger.info(f"Your submission filed was saved to {filename}")
+    print(f"Your submission filed was saved to {filename}")
 
 
 if __name__ == "__main__":

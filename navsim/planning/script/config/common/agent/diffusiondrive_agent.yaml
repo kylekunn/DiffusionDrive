@@ -12,6 +12,10 @@ config:
     interval_length: 0.5
 
   latent: False
+  
+  # 预训练模型路径（可以通过命令行覆盖）
+  bkb_path: null
+  plan_anchor_path: null
 
 checkpoint_path: null
 lr: 6e-4

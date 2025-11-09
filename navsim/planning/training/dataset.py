@@ -243,7 +243,7 @@ class Dataset(torch.utils.data.Dataset):
         else:
             tokens_to_cache = set(self._scene_loader.tokens) - set(self._valid_cache_paths.keys())
             tokens_to_cache = list(tokens_to_cache)
-            logger.info(
+            print(
                 f"""
                 Starting caching of {len(tokens_to_cache)} tokens.
                 Note: Caching tokens within the training loader is slow. Only use it with a small number of tokens.

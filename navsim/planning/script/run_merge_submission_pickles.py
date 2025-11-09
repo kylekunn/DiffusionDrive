@@ -45,7 +45,7 @@ def main(cfg: DictConfig) -> None:
         for output in output_list:
             assert set(output.keys()) == set(tokens), f"Submission pickle {submission_pickle} has invalid scene tokens!"
         merged_list.extend(output_list)
-    logger.info(f"Merged {len(merged_list)} submissions from {len(cfg.submission_pickles)} pickles")
+    print(f"Merged {len(merged_list)} submissions from {len(cfg.submission_pickles)} pickles")
 
     submission = {
         "team_name": cfg.team_name,
@@ -60,7 +60,7 @@ def main(cfg: DictConfig) -> None:
     filename = os.path.join(save_path, "submission.pkl")
     with open(filename, "wb") as file:
         pickle.dump(submission, file)
-    logger.info(f"Your submission filed was saved to {filename}")
+    print(f"Your submission filed was saved to {filename}")
 
 
 if __name__ == "__main__":

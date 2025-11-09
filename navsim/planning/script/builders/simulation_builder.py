@@ -46,14 +46,14 @@ def build_simulations(
     :param pre_built_planners: List of pre-built planners to run in simulation.
     :return A dict of simulation engines with challenge names.
     """
-    logger.info("Building simulations...")
+    print("Building simulations...")
 
     # Create Simulation object container
     simulations = list()
 
     # Retrieve scenarios
 
-    logger.info("Extracting scenarios...")
+    print("Extracting scenarios...")
 
     # Only allow simulation with NuPlanScenarioBuilder except when the NUPLAN_SIMULATION_ALLOW_ANY_BUILDER environment variable is set to a non-zero value.
     if not int(os.environ.get("NUPLAN_SIMULATION_ALLOW_ANY_BUILDER", "0")) and not is_target_type(
@@ -74,13 +74,13 @@ def build_simulations(
 
     metric_engines_map = {}
     if cfg.run_metric:
-        logger.info("Building metric engines...")
+        print("Building metric engines...")
         metric_engines_map = build_metrics_engines(cfg=cfg, scenarios=scenarios)
-        logger.info("Building metric engines...DONE")
+        print("Building metric engines...DONE")
     else:
-        logger.info("Metric engine is disable")
+        print("Metric engine is disable")
 
-    logger.info("Building simulations from %d scenarios...", len(scenarios))
+    print("Building simulations from %d scenarios...", len(scenarios))
 
     # Build a metric metadata file
     for scenario in scenarios:
@@ -133,5 +133,5 @@ def build_simulations(
             )
             simulations.append(SimulationRunner(simulation, planner))
 
-    logger.info("Building simulations...DONE!")
+    print("Building simulations...DONE!")
     return simulations

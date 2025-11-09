@@ -48,12 +48,12 @@ def initialize_ray(
     number_of_cpus_per_node = threads_per_node if threads_per_node else cpu_count(logical=True)
     number_of_gpus_per_node = 0  # no cuda support
     if not number_of_gpus_per_node:
-        logger.info("Not using GPU in ray")
+        print("Not using GPU in ray")
 
     # Find a way in how the ray should be initialized
     if master_node_ip and use_distributed:
         # Connect to ray remotely to node ip
-        logger.info(f"Connecting to cluster at: {master_node_ip}!")
+        print(f"Connecting to cluster at: {master_node_ip}!")
         ray.init(address=f"ray://{master_node_ip}:10001", local_mode=local_mode, log_to_driver=log_to_driver)
         number_of_nodes = 1
     elif env_var_master_node_ip in os.environ and use_distributed:
@@ -62,7 +62,7 @@ def initialize_ray(
         number_of_nodes = int(os.environ[env_var_num_nodes])
         master_node_ip = os.environ[env_var_master_node_ip].split(":")[0]
         redis_password = os.environ[env_var_master_node_password].split(":")[0]
-        logger.info(f"Connecting as part of a cluster at: {master_node_ip} with password: {redis_password}!")
+        print(f"Connecting as part of a cluster at: {master_node_ip} with password: {redis_password}!")
         # Connect to cluster, follow to https://docs.ray.io/en/latest/package-ref.html for more info
         ray.init(
             address="auto",
@@ -74,7 +74,7 @@ def initialize_ray(
     else:
         # In this case, we will just start ray directly from this script
         number_of_nodes = 1
-        logger.info("Starting ray local!")
+        print("Starting ray local!")
         ray.init(
             num_cpus=number_of_cpus_per_node,
             dashboard_host="0.0.0.0",

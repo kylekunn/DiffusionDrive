@@ -26,7 +26,7 @@ def main(cfg: DictConfig) -> None:
     worker = build_worker(cfg)
 
     # Precompute and cache all features
-    logger.info("Starting Metric Caching...")
+    print("Starting Metric Caching...")
     if cfg.worker == "ray_distributed" and cfg.worker.use_distributed:
         raise AssertionError("ray in distributed mode will not work with this job")
     cache_data(cfg=cfg, worker=worker)

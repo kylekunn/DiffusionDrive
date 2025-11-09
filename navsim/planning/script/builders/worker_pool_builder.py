@@ -17,7 +17,7 @@ def build_worker(cfg: DictConfig) -> WorkerPool:
     :param cfg: DictConfig. Configuration that is used to run the experiment.
     :return: Instance of WorkerPool.
     """
-    logger.info('Building WorkerPool...')
+    print('Building WorkerPool...')
     worker: WorkerPool = (
         instantiate(cfg.worker)
         if (
@@ -28,5 +28,5 @@ def build_worker(cfg: DictConfig) -> WorkerPool:
     )
     validate_type(worker, WorkerPool)
 
-    logger.info('Building WorkerPool...DONE!')
+    print('Building WorkerPool...DONE!')
     return worker

@@ -54,8 +54,8 @@ def update_config_for_simulation(cfg: DictConfig) -> None:
 
     # Log the final configuration after all overrides, interpolations and updates.
     if cfg.log_config:
-        logger.info(f"Creating experiment: {cfg.experiment}")
-        logger.info("\n" + OmegaConf.to_yaml(cfg))
+        print(f"Creating experiment: {cfg.experiment}")
+        print("\n" + OmegaConf.to_yaml(cfg))
 
 
 def set_up_common_builder(cfg: DictConfig, profiler_name: str) -> CommonBuilder:
@@ -103,11 +103,11 @@ def set_default_path() -> None:
     DEFAULT_EXP_ROOT = os.path.expanduser("~/nuplan/exp")
 
     if "NUPLAN_DATA_ROOT" not in os.environ:
-        logger.info(f"Setting default NUPLAN_DATA_ROOT: {DEFAULT_DATA_ROOT}")
+        print(f"Setting default NUPLAN_DATA_ROOT: {DEFAULT_DATA_ROOT}")
         os.environ["NUPLAN_DATA_ROOT"] = DEFAULT_DATA_ROOT
 
     if "NUPLAN_EXP_ROOT" not in os.environ:
-        logger.info(f"Setting default NUPLAN_EXP_ROOT: {DEFAULT_EXP_ROOT}")
+        print(f"Setting default NUPLAN_EXP_ROOT: {DEFAULT_EXP_ROOT}")
         os.environ["NUPLAN_EXP_ROOT"] = DEFAULT_EXP_ROOT
 
 
@@ -126,7 +126,7 @@ def run_runners(
         # Start simulation running profiling
         common_builder.profiler.start_profiler(profiler_name)
 
-    logger.info("Executing runners...")
+    print("Executing runners...")
     reports = execute_runners(
         runners=runners,
         worker=common_builder.worker,
@@ -135,7 +135,7 @@ def run_runners(
         exit_on_failure=cfg.exit_on_failure,
         verbose=cfg.verbose,
     )
-    logger.info("Finished executing runners!")
+    print("Finished executing runners!")
 
     # Save RunnerReports as parquet file
     save_runner_reports(reports, common_builder.output_dir, cfg.runner_report_file)
@@ -172,4 +172,4 @@ def save_runner_reports(reports: List[RunnerReport], output_dir: Path, report_na
 
     save_path = output_dir / report_name
     df.to_parquet(safe_path_to_string(save_path))
-    logger.info(f"Saved runner reports to {save_path}")
+    print(f"Saved runner reports to {save_path}")
