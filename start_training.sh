@@ -18,17 +18,62 @@ export NUPLAN_MAPS_ROOT="$MAP_ROOT"
 # 切换到项目根目录
 cd /home/kun/code/DiffusionDrive
 
-# 使用 conda run 在 carla 环境中执行训练命令
-# 不使用缓存：设置 use_cache_without_dataset=False 和 cache_path=null
-echo "开始训练（不使用缓存，实时计算特征）..."
-python navsim/planning/script/run_training.py \
+# # 预处理：缓存数据集特征
+# if [ ! -d "$CACHE_PATH" ] || [ -z "$(ls -A "$CACHE_PATH" 2>/dev/null)" ]; then
+#     echo "=========================================="
+#     echo "缓存目录不存在或为空，开始执行 run_dataset_caching.py..."
+#     echo "缓存路径: $CACHE_PATH"
+#     echo "=========================================="
+
+#     python -u navsim/planning/script/run_dataset_caching.py \
+#         agent=diffusiondrive_agent \
+#         experiment_name=training_diffusiondrive_agent \
+#         train_test_split=navtrain \
+#         cache_path="$CACHE_PATH" \
+#         force_cache_computation=True \
+#         agent.config.bkb_path="$RESNET_MODEL_PATH" \
+#         agent.config.plan_anchor_path="$KMEANS_PATH"
+
+#     if [ $? -ne 0 ]; then
+#         echo "错误: 数据集缓存失败，请检查日志后重试。"
+#         exit 1
+#     fi
+
+#     echo "=========================================="
+#     echo "数据集缓存完成！"
+#     echo "=========================================="
+# else
+#     echo "=========================================="
+#     echo "检测到已有缓存，跳过 run_dataset_caching.py。"
+#     echo "缓存路径: $CACHE_PATH"
+#     echo "=========================================="
+# fi
+
+# 使用 python 在当前环境中执行训练命令（使用缓存）
+# if [ "$ENABLE_SWANLAB" = "1" ]; then
+#     PYTHON_ARGS+=("swanlab.enable=True")
+#     PYTHON_ARGS+=("swanlab.init.project=$SWANLAB_PROJECT")
+#     if [ -n "$SWANLAB_RUN_NAME" ]; then
+#         PYTHON_ARGS+=("swanlab.init.run_name=$SWANLAB_RUN_NAME")
+#     fi
+#     if [ -n "$SWANLAB_EXPERIMENT_NAME" ]; then
+#         PYTHON_ARGS+=("swanlab.init.experiment_name=$SWANLAB_EXPERIMENT_NAME")
+#     fi
+# fi
+DATETIME=$(date +%Y.%m.%d.%H.%M.%S)
+echo "开始训练（使用缓存特征）..."
+python -u navsim/planning/script/run_training.py \
     agent=diffusiondrive_agent \
-    experiment_name=training_diffusiondrive_agent \
+    experiment_name=training_diffusiondrive_agent_$DATETIME \
     train_test_split=navtrain \
     split=trainval \
     trainer.params.max_epochs=100 \
-    cache_path=null \
-    use_cache_without_dataset=False \
+    cache_path="$CACHE_PATH" \
+    use_cache_without_dataset=True \
     force_cache_computation=False \
     agent.config.bkb_path="$RESNET_MODEL_PATH" \
-    agent.config.plan_anchor_path="$KMEANS_PATH"
+    agent.config.plan_anchor_path="$KMEANS_PATH" \
+    swanlab.enable=True \
+    swanlab.init.project=DiffusionDrive \
+    swanlab.init.run_name=training_diffusiondrive_agent_$DATETIME \
+    swanlab.init.experiment_name=training_diffusiondrive_agent_$DATETIME

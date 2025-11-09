@@ -1,10 +1,11 @@
 from typing import Tuple
 from pathlib import Path
+import inspect
 import logging
 
 import hydra
 from hydra.utils import instantiate
-from omegaconf import DictConfig
+from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader
 import pytorch_lightning as pl
 
@@ -92,9 +93,62 @@ def main(cfg: DictConfig) -> None:
     print("Building Agent")
     agent: AbstractAgent = instantiate(cfg.agent)
 
+    print("Initializing loggers")
+    swanlab_run = None
+    swanlab_module = None
+    swanlab_context = {}
+    if "swanlab" in cfg and cfg.swanlab.get("enable", False):
+        try:
+            import swanlab as _swanlab  # type: ignore[import-attr]
+        except ImportError as exc:
+            raise ImportError(
+                "SwanLab support requested but the 'swanlab' package is not installed. "
+                "Install it with `pip install swanlab` or disable SwanLab logging."
+            ) from exc
+
+        swanlab_module = _swanlab
+        swanlab_cfg = OmegaConf.to_container(cfg.swanlab, resolve=True) or {}
+        if not isinstance(swanlab_cfg, dict):
+            swanlab_cfg = {}
+
+        login_token = swanlab_cfg.get("login_token")
+        if login_token:
+            _swanlab.login(login_token)
+
+        init_kwargs = swanlab_cfg.get("init", {}) or {}
+        if not isinstance(init_kwargs, dict):
+            init_kwargs = dict(init_kwargs)
+
+        init_config = init_kwargs.get("config", {}) or {}
+        if not isinstance(init_config, dict):
+            init_config = dict(init_config)
+        init_config.setdefault("seed", cfg.seed)
+        init_config.setdefault("batch_size", cfg.dataloader.params.batch_size)
+        init_config.setdefault("max_epochs", cfg.trainer.params.max_epochs)
+        init_kwargs["config"] = init_config
+
+        try:
+            signature = inspect.signature(_swanlab.init)
+        except (TypeError, ValueError):
+            signature = None
+
+        if signature is not None:
+            has_var_kwargs = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in signature.parameters.values())
+            if not has_var_kwargs:
+                allowed_keywords = {
+                    name
+                    for name, param in signature.parameters.items()
+                    if param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+                }
+                init_kwargs = {k: v for k, v in init_kwargs.items() if k in allowed_keywords}
+
+        swanlab_run = _swanlab.init(**init_kwargs)
+        swanlab_context = {"run": swanlab_run, "module": _swanlab}
+
     print("Building Lightning Module")
     lightning_module = AgentLightningModule(
         agent=agent,
+        swanlab_context=swanlab_context,
     )
 
     if cfg.use_cache_without_dataset:
@@ -131,11 +185,21 @@ def main(cfg: DictConfig) -> None:
     trainer = pl.Trainer(**cfg.trainer.params, callbacks=agent.get_training_callbacks())
 
     print("Starting Training")
-    trainer.fit(
-        model=lightning_module,
-        train_dataloaders=train_dataloader,
-        val_dataloaders=val_dataloader,
-    )
+    try:
+        trainer.fit(
+            model=lightning_module,
+            train_dataloaders=train_dataloader,
+            val_dataloaders=val_dataloader,
+        )
+    finally:
+        if swanlab_run is not None:
+            finish_fn = getattr(swanlab_run, "finish", None)
+            if callable(finish_fn):
+                finish_fn()
+            elif swanlab_module is not None:
+                module_finish = getattr(swanlab_module, "finish", None)
+                if callable(module_finish):
+                    module_finish()
 
 
 if __name__ == "__main__":
