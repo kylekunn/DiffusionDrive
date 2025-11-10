@@ -1,5 +1,6 @@
 from typing import Dict
 from scipy.optimize import linear_sum_assignment
+import numpy as np
 
 import torch
 import torch.nn.functional as F
