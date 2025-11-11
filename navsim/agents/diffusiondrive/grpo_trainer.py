@@ -112,10 +112,29 @@ class GRPOTrainer:
             trajectory: (bs, T, 3) 单条采样轨迹
         """
         # 直接使用模型的前向传播（测试模式）
-        # 注意：每次调用都会产生不同的随机噪声，从而生成不同的轨迹
+        # ✅ 关键修复：每次采样前设置不同的随机种子
+        if not deterministic:
+            import random
+            import time
+            # 使用时间戳 + 随机数确保每次都不同
+            seed = int(time.time() * 1000000) % (2**32) + random.randint(0, 100000)
+            torch.manual_seed(seed)
+            if torch.cuda.is_available():
+                torch.cuda.manual_seed(seed)
+        
         with torch.no_grad():
             outputs = transfuser_model(features, targets=None)
             trajectory = outputs['trajectory']  # (bs, T, 3)
+            
+            # ✅ 添加额外噪声以增加采样多样性（双重保险）
+            if not deterministic and temperature > 0:
+                # 位置噪声 (x, y) - 进一步增强强度到1.0米
+                position_noise = torch.randn_like(trajectory[..., :2]) * (1.0 * temperature)
+                trajectory[..., :2] = trajectory[..., :2] + position_noise
+                
+                # 航向噪声 (heading) - 增强到0.3弧度（~17度）
+                heading_noise = torch.randn_like(trajectory[..., 2:3]) * (0.3 * temperature)
+                trajectory[..., 2:3] = trajectory[..., 2:3] + heading_noise
         
         return trajectory
     
@@ -163,10 +182,13 @@ class GRPOTrainer:
                 targets['trajectory']
             )
         
-        # 使用优势加权损失
-        # 如果平均优势为正，增加损失权重；如果为负，减少损失权重
-        # 添加归一化：将优势映射到 [0.5, 1.5] 范围，避免过大或过小
-        advantage_scale = torch.tensor(1.0 + 0.5 * np.tanh(advantage_weight), device=device)
+        # ✅ 使用指数加权：效果更强，优势信号更明显
+        # advantage > 0 → scale > 1.0 (增强学习)
+        # advantage < 0 → scale < 1.0 (减弱学习)
+        # advantage = 0 → scale = 1.0 (保持不变)
+        advantage_scale = torch.exp(torch.tensor(advantage_weight * 0.5, device=device))
+        # 限制范围防止过度放大/缩小
+        advantage_scale = torch.clamp(advantage_scale, 0.3, 3.0)
         weighted_loss = base_loss * advantage_scale
         
         # loss_dict 中保留 Tensor 类型的 grpo_loss，其他转为 float 用于日志

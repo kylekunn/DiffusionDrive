@@ -297,9 +297,10 @@ class GRPORewardComputer(nn.Module):
         mean_rewards = rewards.mean(dim=1, keepdim=True)  # (bs, 1)
         advantages = rewards - mean_rewards  # (bs, K)
         
-        # 可选：标准化优势
-        std_rewards = rewards.std(dim=1, keepdim=True) + 1e-8
-        advantages = advantages / std_rewards
+        # ✅ 暂时禁用标准化，以观察原始优势分布
+        # 标准化会导致 advantage_std 固定为 ~1.0
+        # std_rewards = rewards.std(dim=1, keepdim=True) + 1e-8
+        # advantages = advantages / std_rewards
         
         return advantages
 

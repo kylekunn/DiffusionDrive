@@ -48,7 +48,7 @@ swanlab:
 # DataLoader 配置
 dataloader:
   params:
-    batch_size: 8  # GRPO 需要较小的 batch size（因为每个样本生成 K 条轨迹）
+    batch_size: 16  # ✅ 提高到16以利用显存（原8）
     num_workers: 4
     pin_memory: true
     prefetch_factor: 2
@@ -80,10 +80,10 @@ trainer:
 grpo:
   # 奖励计算配置
   reward:
-    alpha: 1.0            # 与专家轨迹相似度权重
-    beta: 0.5             # 运动学可行性权重
-    lambda_weight: 0.3    # 交规合规性权重
-    gamma: 0.2            # 终点离散度权重（多样性惩罚）
+    alpha: 2.0            # ✅ 增强相似度权重（原1.0）
+    beta: 1.0             # ✅ 增强运动学权重（原0.5）
+    lambda_weight: 0.5    # ✅ 增强交规权重（原0.3）
+    gamma: 0.5            # ✅ 增强离散度惩罚（原0.2）
     
     # 运动学约束
     max_acceleration: 4.0      # 最大加速度 m/s^2
@@ -93,10 +93,10 @@ grpo:
   
   # GRPO Trainer 配置
   trainer:
-    num_samples: 8            # K: 每个场景采样的轨迹数量
+    num_samples: 12           # ✅ K: 增加采样数（原8）
     use_expert_as_input: true # 是否以专家轨迹为扩散输入
     clip_grad_norm: 1.0       # 梯度裁剪
-    temperature: 1.0          # 采样温度（越高越随机）
+    temperature: 2.0          # ✅ 进一步提高温度以强化多样性（原1.0→1.5→2.0）
   
   # 混合训练（可选：同时使用标准监督损失）
   use_mixed_training: false   # 是否混合标准训练
