@@ -37,17 +37,20 @@ class TransfuserAgent(AbstractAgent):
         config: TransfuserConfig,
         lr: float,
         checkpoint_path: Optional[str] = None,
+        max_epochs: int = 100,
     ):
         """
         Initializes TransFuser agent.
         :param config: global config of TransFuser agent
         :param lr: learning rate during training
         :param checkpoint_path: optional path string to checkpoint, defaults to None
+        :param max_epochs: maximum training epochs for scheduler, defaults to 100
         """
         super().__init__()
 
         self._config = config
         self._lr = lr
+        self._max_epochs = max_epochs
 
         self._checkpoint_path = checkpoint_path
         self._transfuser_model = TransfuserModel(config)
@@ -171,7 +174,7 @@ class TransfuserAgent(AbstractAgent):
             optimizer=optimizer,
             lr=self._lr,
             min_lr=1e-6,
-            epochs=100,
+            epochs=self._max_epochs,  # ✅ 动态获取，与 trainer.params.max_epochs 相同
             warmup_epochs=3,
         )
         

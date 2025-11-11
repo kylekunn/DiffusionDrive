@@ -103,7 +103,10 @@ def main(cfg: DictConfig) -> None:
     
     # 构建 Agent
     print("🤖 构建 DiffusionDrive Agent...")
-    agent: AbstractAgent = instantiate(cfg.agent)
+    # ✅ 传入 max_epochs 参数，让 scheduler 与训练轮数匹配
+    max_epochs = cfg.trainer.params.get('max_epochs', 100)
+    agent: AbstractAgent = instantiate(cfg.agent, max_epochs=max_epochs)
+    print(f"📅 Scheduler epochs 设置为: {max_epochs}")
     
     # 检查是否需要加载预训练权重
     if cfg.get('pretrained_checkpoint'):
