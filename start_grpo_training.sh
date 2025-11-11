@@ -67,12 +67,12 @@ python -u navsim/planning/script/run_grpo_training.py \
     swanlab.init.project=DiffusionDrive-GRPO \
     swanlab.init.run_name=grpo_$DATETIME \
     swanlab.init.experiment_name=grpo_$DATETIME \
-    grpo.trainer.num_samples=8 \
-    grpo.reward.alpha=1.0 \
-    grpo.reward.beta=0.5 \
-    grpo.reward.lambda_weight=0.3 \
-    grpo.reward.gamma=0.2 \
-    dataloader.params.batch_size=8
+    grpo.trainer.num_samples=6 \
+    grpo.reward.alpha=2.0 \
+    grpo.reward.beta=1.0 \
+    grpo.reward.lambda_weight=0.5 \
+    grpo.reward.gamma=0.5 \
+    dataloader.params.batch_size=4
 
 if [ $? -eq 0 ]; then
     echo "=========================================="

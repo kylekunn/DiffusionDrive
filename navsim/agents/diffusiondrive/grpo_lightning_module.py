@@ -63,6 +63,7 @@ class GRPOLightningModule(pl.LightningModule):
             use_expert_as_input=trainer_config.get('use_expert_as_input', True),
             clip_grad_norm=trainer_config.get('clip_grad_norm', 1.0),
             temperature=trainer_config.get('temperature', 1.0),
+            accumulation_steps=trainer_config.get('accumulation_steps', 1),  # ✅ 梯度累积
         )
         
         # 是否混合标准训练
@@ -212,9 +213,12 @@ class GRPOLightningModule(pl.LightningModule):
         reward_kin = get_value(metrics.get('reward_kinematic', 0))
         reward_total = get_value(metrics.get('reward_total', 0))
         
+        # K条轨迹信息
+        num_traj = get_value(metrics.get('num_trajectories', 0))
+        
         # 格式化打印（单行）
         print(f"[E{epoch:02d}/Step{batch_idx:04d}] Loss: grpo={grpo_loss:7.4f} base={base_loss:7.4f} | "
-              f"Adv: mean={adv_mean:+.2e} std={adv_std:6.3f} weight={adv_weight:+7.4f} scale={adv_scale:6.3f} | "
+              f"Adv: mean={adv_mean:+.2e} std={adv_std:6.3f} scale={adv_scale:6.3f} K={num_traj:.0f} | "
               f"Reward: sim={reward_sim:7.3f} kin={reward_kin:7.3f} tot={reward_total:7.3f}")
     
     def on_train_epoch_end(self):
