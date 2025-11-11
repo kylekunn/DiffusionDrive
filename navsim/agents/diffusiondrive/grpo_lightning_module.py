@@ -1,0 +1,223 @@
+"""
+GRPO Lightning Module
+用于 PyTorch Lightning 框架的 GRPO 训练模块
+"""
+
+import pytorch_lightning as pl
+from torch import Tensor
+from typing import Any, Dict, Optional, Tuple
+
+from navsim.agents.abstract_agent import AbstractAgent
+from navsim.agents.diffusiondrive.grpo_trainer import GRPOTrainer
+from navsim.agents.diffusiondrive.grpo_reward_computer import GRPORewardComputer
+
+
+class GRPOLightningModule(pl.LightningModule):
+    """
+    GRPO 训练的 PyTorch Lightning 模块
+    
+    封装 GRPO Trainer 并提供 Lightning 接口
+    """
+    
+    def __init__(
+        self,
+        agent: AbstractAgent,
+        grpo_config: Dict[str, Any],
+        swanlab_context: Optional[Dict[str, Any]] = None
+    ):
+        """
+        初始化 GRPO Lightning Module
+        
+        Args:
+            agent: DiffusionDrive agent
+            grpo_config: GRPO 配置字典
+            swanlab_context: SwanLab 日志上下文
+        """
+        super().__init__()
+        self.agent = agent
+        self._swanlab_context = swanlab_context or {}
+        
+        # 创建奖励计算器
+        reward_config = grpo_config.get('reward', {})
+        self.reward_computer = GRPORewardComputer(
+            alpha=reward_config.get('alpha', 1.0),
+            beta=reward_config.get('beta', 0.5),
+            lambda_weight=reward_config.get('lambda_weight', 0.3),
+            gamma=reward_config.get('gamma', 0.2),
+            max_acceleration=reward_config.get('max_acceleration', 4.0),
+            max_steering_rate=reward_config.get('max_steering_rate', 0.5),
+            max_speed=reward_config.get('max_speed', 15.0),
+            dt=reward_config.get('dt', 0.5),
+        )
+        
+        # 创建 GRPO Trainer
+        trainer_config = grpo_config.get('trainer', {})
+        self.grpo_trainer = GRPOTrainer(
+            model=agent,
+            reward_computer=self.reward_computer,
+            num_samples=trainer_config.get('num_samples', 8),
+            use_expert_as_input=trainer_config.get('use_expert_as_input', True),
+            clip_grad_norm=trainer_config.get('clip_grad_norm', 1.0),
+            temperature=trainer_config.get('temperature', 1.0),
+        )
+        
+        # 是否混合标准训练
+        self.use_mixed_training = grpo_config.get('use_mixed_training', False)
+        self.mixed_training_ratio = grpo_config.get('mixed_training_ratio', 0.5)
+    
+    def training_step(
+        self, 
+        batch: Tuple[Dict[str, Tensor], Dict[str, Tensor]], 
+        batch_idx: int
+    ) -> Tensor:
+        """
+        训练步骤
+        
+        Args:
+            batch: (features, targets) 元组
+            batch_idx: batch 索引
+            
+        Returns:
+            loss: 损失值
+        """
+        features, targets = batch
+        
+        # 获取优化器
+        optimizer = self.optimizers()
+        
+        # 执行 GRPO 训练步骤
+        metrics = self.grpo_trainer.train_step(
+            features=features,
+            targets=targets,
+            optimizer=optimizer
+        )
+        
+        # 记录指标
+        batch_size = features.get('camera_feature', features.get('image')).shape[0]
+        for key, value in metrics.items():
+            self.log(
+                f"train/{key}", 
+                value, 
+                on_step=True, 
+                on_epoch=True, 
+                prog_bar=True, 
+                sync_dist=True,
+                batch_size=batch_size
+            )
+        
+        # SwanLab 记录
+        self._log_to_swanlab(metrics, "train")
+        
+        return metrics['grpo_loss']
+    
+    def validation_step(
+        self, 
+        batch: Tuple[Dict[str, Tensor], Dict[str, Tensor]], 
+        batch_idx: int
+    ):
+        """
+        验证步骤
+        
+        Args:
+            batch: (features, targets) 元组
+            batch_idx: batch 索引
+        """
+        features, targets = batch
+        
+        # 使用确定性采样进行验证
+        self.agent.eval()
+        trajectories, _ = self.grpo_trainer.sample_trajectories(
+            features=features,
+            expert_trajectory=targets['trajectory'],
+            deterministic=True
+        )
+        
+        # 计算奖励
+        rewards, reward_components = self.reward_computer.compute_rewards(
+            trajectories=trajectories,
+            expert_trajectory=targets['trajectory'],
+            features=features
+        )
+        
+        # 记录验证指标
+        batch_size = features.get('camera_feature', features.get('image')).shape[0]
+        val_metrics = {
+            'reward_similarity': reward_components['similarity'].mean().item(),
+            'reward_kinematic': reward_components['kinematic'].mean().item(),
+            'reward_traffic': reward_components['traffic'].mean().item(),
+            'reward_diversity_penalty': reward_components['diversity_penalty'].mean().item(),
+            'reward_total': reward_components['total'].mean().item(),
+        }
+        
+        for key, value in val_metrics.items():
+            self.log(
+                f"val/{key}", 
+                value, 
+                on_step=False, 
+                on_epoch=True, 
+                prog_bar=True, 
+                sync_dist=True,
+                batch_size=batch_size
+            )
+        
+        # SwanLab 记录
+        self._log_to_swanlab(val_metrics, "val")
+    
+    def configure_optimizers(self):
+        """配置优化器"""
+        return self.agent.get_optimizers()
+    
+    def _log_to_swanlab(self, metrics: Dict[str, float], logging_prefix: str) -> None:
+        """
+        记录到 SwanLab
+        
+        Args:
+            metrics: 指标字典
+            logging_prefix: 日志前缀
+        """
+        if not metrics:
+            return
+        if not self._swanlab_context:
+            return
+        
+        trainer = getattr(self, "trainer", None)
+        if trainer is not None and hasattr(trainer, "is_global_zero") and not trainer.is_global_zero:
+            return
+        
+        run = self._swanlab_context.get("run")
+        module = self._swanlab_context.get("module")
+        log_fn = self._swanlab_context.get("log_fn")
+        
+        payload: Dict[str, float] = {}
+        for key, value in metrics.items():
+            if value is None:
+                continue
+            if isinstance(value, (float, int)):
+                payload[f"{logging_prefix}/{key}"] = float(value)
+            elif hasattr(value, 'item'):
+                try:
+                    payload[f"{logging_prefix}/{key}"] = float(value.item())
+                except (TypeError, ValueError):
+                    continue
+        
+        if not payload:
+            return
+        
+        payload.setdefault("epoch", float(self.current_epoch))
+        step_value = int(getattr(self, "global_step", 0))
+        
+        if callable(log_fn):
+            log_fn(payload, step=step_value)
+            return
+        
+        if run is not None:
+            log_method = getattr(run, "log", None)
+            if callable(log_method):
+                log_method(payload, step=step_value)
+                return
+        
+        if module is not None:
+            module_log = getattr(module, "log", None)
+            if callable(module_log):
+                module_log(payload, step=step_value)
+

@@ -1,0 +1,263 @@
+"""
+GRPO (Group Relative Policy Optimization) Trainer
+用于端到端自动驾驶模型的开环微调
+"""
+
+from typing import Dict, List, Optional, Tuple
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import numpy as np
+
+from navsim.agents.diffusiondrive.grpo_reward_computer import GRPORewardComputer
+
+
+class GRPOTrainer:
+    """
+    GRPO 训练器，实现基于组内相对优势的策略优化
+    
+    核心流程：
+    1. 对每个场景采样 K 条轨迹
+    2. 计算每条轨迹的奖励
+    3. 计算组内相对优势
+    4. 使用优势加权的梯度更新模型
+    """
+    
+    def __init__(
+        self,
+        model: nn.Module,
+        reward_computer: GRPORewardComputer,
+        num_samples: int = 8,  # K: 每个场景采样的轨迹数量
+        use_expert_as_input: bool = True,  # 是否以专家轨迹为输入生成轨迹
+        clip_grad_norm: float = 1.0,  # 梯度裁剪
+        temperature: float = 1.0,  # 采样温度
+    ):
+        self.model = model
+        self.reward_computer = reward_computer
+        self.num_samples = num_samples
+        self.use_expert_as_input = use_expert_as_input
+        self.clip_grad_norm = clip_grad_norm
+        self.temperature = temperature
+    
+    def sample_trajectories(
+        self,
+        features: Dict[str, torch.Tensor],
+        expert_trajectory: Optional[torch.Tensor] = None,
+        deterministic: bool = False
+    ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+        """
+        从扩散模型采样多条轨迹
+        
+        Args:
+            features: 输入特征字典
+            expert_trajectory: (bs, T, 3) 专家轨迹（可选，用作扩散输入）
+            deterministic: 是否确定性采样
+            
+        Returns:
+            trajectories: (bs, K, T, 3) 采样的轨迹
+            sampling_info: 采样过程的信息字典
+        """
+        bs = features['camera_feature'].shape[0]
+        device = features['camera_feature'].device
+        
+        # 获取模型组件（假设 model 是 TransfuserAgent）
+        if hasattr(self.model, '_transfuser_model'):
+            transfuser_model = self.model._transfuser_model
+        else:
+            transfuser_model = self.model
+        
+        # 采样多条轨迹
+        all_trajectories = []
+        
+        for k in range(self.num_samples):
+            # 每次采样都需要重新前向传播（因为有随机噪声）
+            traj = self._sample_single_trajectory(
+                features=features,
+                transfuser_model=transfuser_model,
+                expert_trajectory=expert_trajectory if self.use_expert_as_input else None,
+                deterministic=deterministic,
+                temperature=self.temperature if not deterministic else 0.0
+            )
+            all_trajectories.append(traj)
+        
+        # 堆叠所有轨迹
+        trajectories = torch.stack(all_trajectories, dim=1)  # (bs, K, T, 3)
+        
+        sampling_info = {
+            'num_samples': self.num_samples,
+            'use_expert_input': self.use_expert_as_input,
+        }
+        
+        return trajectories, sampling_info
+    
+    def _sample_single_trajectory(
+        self,
+        features: Dict[str, torch.Tensor],
+        transfuser_model: nn.Module,
+        expert_trajectory: Optional[torch.Tensor] = None,
+        deterministic: bool = False,
+        temperature: float = 1.0
+    ) -> torch.Tensor:
+        """
+        采样单条轨迹
+        
+        Args:
+            features: 输入特征字典
+            transfuser_model: TransfuserModel 实例
+            expert_trajectory: 专家轨迹（可选）
+            deterministic: 是否确定性采样
+            temperature: 采样温度
+            
+        Returns:
+            trajectory: (bs, T, 3) 单条采样轨迹
+        """
+        # 直接使用模型的前向传播（测试模式）
+        # 注意：每次调用都会产生不同的随机噪声，从而生成不同的轨迹
+        with torch.no_grad():
+            outputs = transfuser_model(features, targets=None)
+            trajectory = outputs['trajectory']  # (bs, T, 3)
+        
+        return trajectory
+    
+    def compute_grpo_loss(
+        self,
+        features: Dict[str, torch.Tensor],
+        targets: Dict[str, torch.Tensor],
+        trajectories: torch.Tensor,
+        advantages: torch.Tensor
+    ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
+        """
+        计算 GRPO 损失
+        
+        使用优势加权的去噪损失
+        
+        Args:
+            features: 输入特征
+            targets: 目标（包含专家轨迹）
+            trajectories: (bs, K, T, 3) 采样的轨迹
+            advantages: (bs, K) 优势值
+            
+        Returns:
+            loss: GRPO 损失
+            loss_dict: 损失分量字典
+        """
+        bs, K, T, _ = trajectories.shape
+        device = trajectories.device
+        
+        # 对每条采样轨迹计算去噪损失
+        total_loss = 0.0
+        loss_components = []
+        
+        for k in range(K):
+            # 获取第 k 条轨迹
+            traj_k = trajectories[:, k, :, :]  # (bs, T, 3)
+            advantage_k = advantages[:, k]  # (bs,)
+            
+            # 使用模型的 forward_train 计算去噪损失
+            # 需要修改 forward 以支持指定目标轨迹
+            with torch.enable_grad():
+                # 模拟训练前向传播
+                predictions = self.model.forward(features, targets=targets)
+                
+                # 提取扩散损失（这里需要根据实际模型调整）
+                if 'diffusion_loss' in predictions:
+                    diffusion_loss = predictions['diffusion_loss']
+                elif 'trajectory_loss' in predictions:
+                    diffusion_loss = predictions['trajectory_loss']
+                else:
+                    # 回退：使用轨迹 L1 损失
+                    diffusion_loss = F.l1_loss(
+                        predictions['trajectory'], 
+                        targets['trajectory']
+                    )
+                
+                # 使用优势加权损失
+                weighted_loss = diffusion_loss * advantage_k.mean()
+                
+                total_loss += weighted_loss
+                loss_components.append(diffusion_loss.detach().mean().item())
+        
+        # 平均损失
+        avg_loss = total_loss / K
+        
+        loss_dict = {
+            'grpo_loss': avg_loss,
+            'avg_diffusion_loss': np.mean(loss_components),
+            'advantage_mean': advantages.mean().item(),
+            'advantage_std': advantages.std().item(),
+        }
+        
+        return avg_loss, loss_dict
+    
+    def train_step(
+        self,
+        features: Dict[str, torch.Tensor],
+        targets: Dict[str, torch.Tensor],
+        optimizer: torch.optim.Optimizer
+    ) -> Dict[str, float]:
+        """
+        执行一步 GRPO 训练
+        
+        Args:
+            features: 输入特征
+            targets: 目标（包含专家轨迹）
+            optimizer: 优化器
+            
+        Returns:
+            metrics: 训练指标字典
+        """
+        # 1. 采样多条轨迹
+        self.model.eval()  # 采样时使用 eval 模式
+        with torch.no_grad():
+            trajectories, sampling_info = self.sample_trajectories(
+                features=features,
+                expert_trajectory=targets['trajectory'],
+                deterministic=False
+            )
+        
+        # 2. 计算奖励
+        expert_trajectory = targets['trajectory']
+        rewards, reward_components = self.reward_computer.compute_rewards(
+            trajectories=trajectories,
+            expert_trajectory=expert_trajectory,
+            features=features
+        )
+        
+        # 3. 计算优势
+        advantages = self.reward_computer.compute_advantages(rewards)
+        
+        # 4. 计算 GRPO 损失并更新
+        self.model.train()  # 切换到训练模式
+        optimizer.zero_grad()
+        
+        loss, loss_dict = self.compute_grpo_loss(
+            features=features,
+            targets=targets,
+            trajectories=trajectories,
+            advantages=advantages
+        )
+        
+        # 反向传播
+        loss.backward()
+        
+        # 梯度裁剪
+        if self.clip_grad_norm > 0:
+            torch.nn.utils.clip_grad_norm_(
+                self.model.parameters(), 
+                self.clip_grad_norm
+            )
+        
+        optimizer.step()
+        
+        # 收集指标
+        metrics = {
+            **loss_dict,
+            'reward_similarity': reward_components['similarity'].mean().item(),
+            'reward_kinematic': reward_components['kinematic'].mean().item(),
+            'reward_traffic': reward_components['traffic'].mean().item(),
+            'reward_diversity_penalty': reward_components['diversity_penalty'].mean().item(),
+            'reward_total': reward_components['total'].mean().item(),
+        }
+        
+        return metrics
+

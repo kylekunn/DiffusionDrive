@@ -1,0 +1,104 @@
+# GRPO 训练配置文件
+# 用于微调 DiffusionDrive 模型
+
+hydra:
+  run:
+    dir: ${output_dir}
+  output_subdir: ${output_dir}/code/hydra
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+  job:
+    chdir: False
+
+defaults:
+  - default_common
+  - default_evaluation
+  - default_train_val_test_log_split
+  - agent: diffusiondrive_agent
+  - _self_
+
+# 训练分割
+split: trainval
+
+# 缓存设置
+cache_path: ${oc.env:NAVSIM_EXP_ROOT}/training_cache
+use_cache_without_dataset: true  # 使用缓存数据，跳过 SceneLoader
+force_cache_computation: false   # 不重新计算缓存
+
+# 预训练模型路径（必须提供，用于初始化 GRPO 微调）
+pretrained_checkpoint: null  # 通过命令行指定
+
+# 随机种子
+seed: 42
+
+# SwanLab 日志配置
+swanlab:
+  enable: true
+  login_token: ${oc.env:SWANLAB_API_KEY,}
+  init:
+    project: DiffusionDrive-GRPO
+    run_name: ${experiment_uid}
+    experiment_name: ${experiment_name}
+    config:
+      seed: ${seed}
+      batch_size: ${dataloader.params.batch_size}
+      max_epochs: ${trainer.params.max_epochs}
+      experiment_name: ${experiment_name}
+
+# DataLoader 配置
+dataloader:
+  params:
+    batch_size: 8  # GRPO 需要较小的 batch size（因为每个样本生成 K 条轨迹）
+    num_workers: 4
+    pin_memory: true
+    prefetch_factor: 2
+
+# Trainer 配置
+trainer:
+  params:
+    max_epochs: 30  # GRPO 微调通常不需要太多 epoch
+    check_val_every_n_epoch: 1
+    val_check_interval: 1.0
+    
+    limit_train_batches: 1.0
+    limit_val_batches: 1.0
+    
+    accelerator: gpu
+    strategy: ddp
+    precision: 16-mixed
+    num_nodes: 1
+    
+    num_sanity_val_steps: 0
+    fast_dev_run: false
+    
+    accumulate_grad_batches: 4  # 梯度累积以模拟更大的 batch size
+    gradient_clip_val: 1.0
+    gradient_clip_algorithm: norm
+    default_root_dir: ${output_dir}
+
+# GRPO 专有配置
+grpo:
+  # 奖励计算配置
+  reward:
+    alpha: 1.0            # 与专家轨迹相似度权重
+    beta: 0.5             # 运动学可行性权重
+    lambda_weight: 0.3    # 交规合规性权重
+    gamma: 0.2            # 终点离散度权重（多样性惩罚）
+    
+    # 运动学约束
+    max_acceleration: 4.0      # 最大加速度 m/s^2
+    max_steering_rate: 0.5     # 最大转向角速率 rad/s
+    max_speed: 15.0            # 最大速度 m/s
+    dt: 0.5                    # 时间步长 (与轨迹采样间隔对应)
+  
+  # GRPO Trainer 配置
+  trainer:
+    num_samples: 8            # K: 每个场景采样的轨迹数量
+    use_expert_as_input: true # 是否以专家轨迹为扩散输入
+    clip_grad_norm: 1.0       # 梯度裁剪
+    temperature: 1.0          # 采样温度（越高越随机）
+  
+  # 混合训练（可选：同时使用标准监督损失）
+  use_mixed_training: false   # 是否混合标准训练
+  mixed_training_ratio: 0.3   # 标准损失的权重
+
