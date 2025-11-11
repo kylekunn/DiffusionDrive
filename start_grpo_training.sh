@@ -13,7 +13,8 @@ MAP_ROOT="/home/kun/code/DiffusionDrive/data/maps"
 
 # 预训练模型路径（必须提供）
 # 这是标准训练得到的模型，将作为 GRPO 微调的起点
-PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/diffusiondrive_navsim_88p1_PDMS"
+# PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/diffusiondrive_navsim_88p1_PDMS"
+PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/my_ckpt"
 
 # 抑制 OpenSSL 3.x legacy provider 警告
 export PYTHONWARNINGS="ignore::UserWarning"
@@ -51,7 +52,7 @@ if [ ! -d "$CACHE_PATH" ] || [ -z "$(ls -A "$CACHE_PATH" 2>/dev/null)" ]; then
 fi
 
 # 执行 GRPO 训练
-python -u navsim/planning/script/run_grpo_training.py \
+HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     agent=diffusiondrive_agent \
     experiment_name=grpo_diffusiondrive_$DATETIME \
     train_test_split=navtrain \
@@ -62,12 +63,12 @@ python -u navsim/planning/script/run_grpo_training.py \
     force_cache_computation=False \
     agent.config.bkb_path="$RESNET_MODEL_PATH" \
     agent.config.plan_anchor_path="$KMEANS_PATH" \
-    agent.lr=1e-4 \
+    agent.lr=0.0001 \
     pretrained_checkpoint="$PRETRAINED_CHECKPOINT" \
     swanlab.enable=True \
-    swanlab.init.project=DiffusionDrive-GRPO \
-    swanlab.init.run_name=grpo_$DATETIME \
-    swanlab.init.experiment_name=grpo_$DATETIME \
+    swanlab.init.project="DiffusionDrive-GRPO" \
+    swanlab.init.run_name="grpo_$DATETIME" \
+    swanlab.init.experiment_name="grpo_$DATETIME" \
     grpo.trainer.num_samples=8 \
     grpo.reward.alpha=2.0 \
     grpo.reward.beta=1.0 \
