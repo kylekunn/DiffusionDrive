@@ -178,6 +178,48 @@ def main(cfg: DictConfig) -> None:
         swanlab_context = {"run": swanlab_run, "module": _swanlab}
         print("✅ SwanLab 初始化完成")
     
+    # ✅ 初始化 WandB 日志
+    wandb_context = {}
+    
+    if "wandb" in cfg and cfg.wandb.get("enable", False):
+        try:
+            import wandb
+        except ImportError as exc:
+            print("⚠️  WandB未安装，跳过初始化: pip install wandb")
+            wandb = None
+        
+        if wandb is not None:
+            wandb_cfg = OmegaConf.to_container(cfg.wandb, resolve=True) or {}
+            if not isinstance(wandb_cfg, dict):
+                wandb_cfg = {}
+            
+            # WandB登录
+            api_key = wandb_cfg.get("api_key")
+            if api_key:
+                wandb.login(key=api_key)
+            
+            # WandB初始化参数
+            init_kwargs = wandb_cfg.get("init", {}) or {}
+            if not isinstance(init_kwargs, dict):
+                init_kwargs = dict(init_kwargs)
+            
+            # 添加配置
+            wandb_config = init_kwargs.get("config", {}) or {}
+            if not isinstance(wandb_config, dict):
+                wandb_config = dict(wandb_config)
+            
+            wandb_config.setdefault("seed", cfg.seed)
+            wandb_config.setdefault("batch_size", cfg.dataloader.params.batch_size)
+            wandb_config.setdefault("max_epochs", cfg.trainer.params.max_epochs)
+            wandb_config.setdefault("grpo_num_samples", cfg.grpo.trainer.num_samples)
+            wandb_config.setdefault("grpo_alpha", cfg.grpo.reward.alpha)
+            wandb_config.setdefault("grpo_beta", cfg.grpo.reward.beta)
+            init_kwargs["config"] = wandb_config
+            
+            wandb.init(**init_kwargs)
+            wandb_context = {"run": wandb.run}
+            print("✅ WandB 初始化完成")
+    
     # 构建 GRPO Lightning Module
     print("🎯 构建 GRPO Lightning Module...")
     grpo_config = OmegaConf.to_container(cfg.grpo, resolve=True)
@@ -185,6 +227,7 @@ def main(cfg: DictConfig) -> None:
         agent=agent,
         grpo_config=grpo_config,
         swanlab_context=swanlab_context,
+        wandb_context=wandb_context,
     )
     
     # 构建数据集
@@ -253,6 +296,15 @@ def main(cfg: DictConfig) -> None:
                 module_finish = getattr(swanlab_module, "finish", None)
                 if callable(module_finish):
                     module_finish()
+        
+        # ✅ 结束 WandB
+        if wandb_context:
+            try:
+                import wandb
+                if wandb.run is not None:
+                    wandb.finish()
+            except:
+                pass
     
     print("\n" + "="*60)
     print("✅ GRPO 训练完成!")

@@ -24,7 +24,8 @@ class GRPOLightningModule(pl.LightningModule):
         self,
         agent: AbstractAgent,
         grpo_config: Dict[str, Any],
-        swanlab_context: Optional[Dict[str, Any]] = None
+        swanlab_context: Optional[Dict[str, Any]] = None,
+        wandb_context: Optional[Dict[str, Any]] = None
     ):
         """
         初始化 GRPO Lightning Module
@@ -33,10 +34,12 @@ class GRPOLightningModule(pl.LightningModule):
             agent: DiffusionDrive agent
             grpo_config: GRPO 配置字典
             swanlab_context: SwanLab 日志上下文
+            wandb_context: WandB 日志上下文
         """
         super().__init__()
         self.agent = agent
         self._swanlab_context = swanlab_context or {}
+        self._wandb_context = wandb_context or {}
         
         # 使用手动优化模式，因为 GRPO 需要自定义优化流程
         self.automatic_optimization = False
@@ -247,7 +250,7 @@ class GRPOLightningModule(pl.LightningModule):
     
     def _log_to_swanlab(self, metrics: Dict[str, float], logging_prefix: str) -> None:
         """
-        记录到 SwanLab
+        记录到 SwanLab 和 WandB
         
         Args:
             metrics: 指标字典
@@ -255,9 +258,23 @@ class GRPOLightningModule(pl.LightningModule):
         """
         if not metrics:
             return
-        if not self._swanlab_context:
-            return
         
+        # ✅ 记录到 SwanLab
+        if self._swanlab_context:
+            self._log_to_swanlab_impl(metrics, logging_prefix)
+        
+        # ✅ 记录到 WandB
+        if self._wandb_context:
+            self._log_to_wandb_impl(metrics, logging_prefix)
+    
+    def _log_to_swanlab_impl(self, metrics: Dict[str, float], logging_prefix: str) -> None:
+        """
+        实际记录到 SwanLab
+        
+        Args:
+            metrics: 指标字典
+            logging_prefix: 日志前缀
+        """
         trainer = getattr(self, "trainer", None)
         if trainer is not None and hasattr(trainer, "is_global_zero") and not trainer.is_global_zero:
             return
@@ -298,4 +315,46 @@ class GRPOLightningModule(pl.LightningModule):
             module_log = getattr(module, "log", None)
             if callable(module_log):
                 module_log(payload, step=step_value)
+    
+    def _log_to_wandb_impl(self, metrics: Dict[str, float], logging_prefix: str) -> None:
+        """
+        实际记录到 WandB
+        
+        Args:
+            metrics: 指标字典
+            logging_prefix: 日志前缀
+        """
+        trainer = getattr(self, "trainer", None)
+        if trainer is not None and hasattr(trainer, "is_global_zero") and not trainer.is_global_zero:
+            return
+        
+        try:
+            import wandb
+            
+            # 只在wandb已初始化时记录
+            if wandb.run is None:
+                return
+            
+            payload: Dict[str, float] = {}
+            for key, value in metrics.items():
+                if value is None:
+                    continue
+                if isinstance(value, (float, int)):
+                    payload[f"{logging_prefix}/{key}"] = float(value)
+                elif hasattr(value, 'item'):
+                    try:
+                        payload[f"{logging_prefix}/{key}"] = float(value.item())
+                    except (TypeError, ValueError):
+                        continue
+            
+            if not payload:
+                return
+            
+            payload["epoch"] = float(self.current_epoch)
+            payload["step"] = int(getattr(self, "global_step", 0))
+            
+            wandb.log(payload)
+        except Exception as e:
+            # 静默失败，避免影响训练
+            pass
 

@@ -45,6 +45,21 @@ swanlab:
       max_epochs: ${trainer.params.max_epochs}
       experiment_name: ${experiment_name}
 
+# WandB 日志配置
+wandb:
+  enable: true  # 默认关闭，需要时手动开启
+  api_key: ${oc.env:WANDB_API_KEY,}
+  init:
+    project: "DiffusionDrive-GRPO"
+    name: ${experiment_uid}
+    tags: ["GRPO", "DiffusionDrive", "fine-tuning"]
+    notes: "GRPO fine-tuning for DiffusionDrive"
+    config:
+      seed: ${seed}
+      batch_size: ${dataloader.params.batch_size}
+      max_epochs: ${trainer.params.max_epochs}
+      experiment_name: ${experiment_name}
+
 # DataLoader 配置
 dataloader:
   params:
