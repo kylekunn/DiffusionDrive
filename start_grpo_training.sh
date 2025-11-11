@@ -62,12 +62,13 @@ python -u navsim/planning/script/run_grpo_training.py \
     force_cache_computation=False \
     agent.config.bkb_path="$RESNET_MODEL_PATH" \
     agent.config.plan_anchor_path="$KMEANS_PATH" \
+    agent.lr=1e-4 \
     pretrained_checkpoint="$PRETRAINED_CHECKPOINT" \
     swanlab.enable=True \
     swanlab.init.project=DiffusionDrive-GRPO \
     swanlab.init.run_name=grpo_$DATETIME \
     swanlab.init.experiment_name=grpo_$DATETIME \
-    grpo.trainer.num_samples=6 \
+    grpo.trainer.num_samples=8 \
     grpo.reward.alpha=2.0 \
     grpo.reward.beta=1.0 \
     grpo.reward.lambda_weight=0.5 \

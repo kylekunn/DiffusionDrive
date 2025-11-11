@@ -94,6 +94,13 @@ class GRPOLightningModule(pl.LightningModule):
             optimizer=optimizer
         )
         
+        # ✅ 添加学习率到 metrics
+        if isinstance(optimizer, list):
+            current_lr = optimizer[0].param_groups[0]['lr']
+        else:
+            current_lr = optimizer.param_groups[0]['lr']
+        metrics['learning_rate'] = current_lr
+        
         # 记录指标
         batch_size = features.get('camera_feature', features.get('image')).shape[0]
         
@@ -200,6 +207,12 @@ class GRPOLightningModule(pl.LightningModule):
         # 当前epoch
         epoch = self.current_epoch
         
+        # ✅ 获取当前学习率
+        optimizer = self.optimizers()
+        if isinstance(optimizer, list):
+            optimizer = optimizer[0]
+        current_lr = optimizer.param_groups[0]['lr'] if optimizer else 0.0
+        
         # 关键指标
         grpo_loss = get_value(metrics.get('grpo_loss', 0))
         base_loss = get_value(metrics.get('base_loss', 0))
@@ -219,7 +232,8 @@ class GRPOLightningModule(pl.LightningModule):
         # 格式化打印（单行）
         print(f"[E{epoch:02d}/Step{batch_idx:04d}] Loss: grpo={grpo_loss:7.4f} base={base_loss:7.4f} | "
               f"Adv: mean={adv_mean:+.2e} std={adv_std:6.3f} scale={adv_scale:6.3f} K={num_traj:.0f} | "
-              f"Reward: sim={reward_sim:7.3f} kin={reward_kin:7.3f} tot={reward_total:7.3f}")
+              f"Reward: sim={reward_sim:7.3f} kin={reward_kin:7.3f} tot={reward_total:7.3f} | "
+              f"LR: {current_lr:.2e}")
     
     def on_train_epoch_end(self):
         """
