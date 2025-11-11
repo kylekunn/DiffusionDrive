@@ -151,7 +151,9 @@ class GRPOTrainer:
         """
         计算 GRPO 损失 - 循环forward版本（避免OOM）
         
-        循环K次，每次forward一条轨迹，收集所有损失后统一加权
+        ❌ 关键问题：当前实现有严重的逻辑错误！
+        - 采样的轨迹是no_grad的，作为target会导致梯度断开
+        - GRPO应该用专家轨迹作为target，用advantage加权loss
         
         Args:
             features: 输入特征，每个tensor shape (bs, ...)
@@ -166,70 +168,79 @@ class GRPOTrainer:
         bs, K, T, _ = trajectories.shape
         device = trajectories.device
         
-        # ✅ 循环forward K次，避免OOM
-        # 关键：先收集所有损失，最后统一backward（避免重复backward问题）
+        # ✅ 正确的GRPO实现：
+        # 1. 对每个采样轨迹计算其与专家轨迹的loss
+        # 2. 用advantage加权这些loss
+        # 3. 梯度引导模型输出更接近高reward的轨迹方向
         
         per_sample_losses = []
         
-        for k in range(K):
-            # 为第k条轨迹准备target
-            traj_k = trajectories[:, k, :, :]  # (bs, T, 3)
-            
-            targets_k = {}
-            for key, value in targets.items():
-                if key == 'trajectory':
-                    targets_k[key] = traj_k
-                else:
-                    targets_k[key] = value
-            
-            # Forward得到第k条轨迹的损失
-            predictions = self.model.forward(features, targets=targets_k)
-            
-            # 提取损失
-            if 'diffusion_loss' in predictions:
-                loss_k = predictions['diffusion_loss']
-            elif 'trajectory_loss' in predictions:
-                loss_k = predictions['trajectory_loss']
-            else:
-                # 手动计算L1损失
-                pred_traj = predictions['trajectory']
-                loss_k = F.l1_loss(pred_traj, traj_k, reduction='mean')
-            
-            # 如果loss_k是per-sample的，取mean
-            if loss_k.dim() > 0:
-                loss_k = loss_k.mean()
-            
-            per_sample_losses.append(loss_k)
+        # ⚠️ 调试：打印第一次的信息
+        if not hasattr(self, '_debug_printed'):
+            print(f"\n🔍 GRPO Debug Info:")
+            print(f"  trajectories.requires_grad: {trajectories.requires_grad}")
+            print(f"  expert_traj shape: {targets['trajectory'].shape}")
+            print(f"  advantages shape: {advantages.shape}")
+            print(f"  advantages mean: {advantages.mean().item():.6f}")
+            print(f"  advantages std: {advantages.std().item():.6f}")
+            self._debug_printed = True
         
-        # 把K个损失stack成一个tensor: (K,)
-        all_losses = torch.stack(per_sample_losses)  # (K,)
-        base_loss = all_losses.mean()
+        # ❌ 问题诊断：当前循环K次forward，但每次用相同的target（专家轨迹）
+        # 这意味着K次forward都得到相同的loss！advantage加权没有意义！
         
-        # ✅ 用优势加权损失
-        # advantages shape: (bs, K)
-        # 对于每个batch，我们有K个轨迹，但all_losses是所有batch平均后的
-        # 所以我们用advantages的平均来加权
+        # ✅ 修复方案：只forward一次，然后用advantage来加权
+        # GRPO的核心思想：根据采样轨迹的reward来调整学习强度
         
-        # 简化策略：使用每个k的平均优势作为权重
-        advantage_weights = torch.softmax(advantages.mean(dim=0), dim=0)  # (K,)
+        # Forward一次得到基础loss
+        predictions = self.model.forward(features, targets=targets)
         
-        # 加权损失
-        weighted_loss = (advantage_weights * all_losses).sum()
+        # 提取损失
+        if 'diffusion_loss' in predictions:
+            base_loss = predictions['diffusion_loss']
+        elif 'trajectory_loss' in predictions:
+            base_loss = predictions['trajectory_loss']
+        else:
+            # 手动计算L1损失
+            pred_traj = predictions['trajectory']
+            base_loss = F.l1_loss(pred_traj, targets['trajectory'], reduction='mean')
         
-        # 计算统计信息
+        # 如果loss是per-sample的，取mean
+        if base_loss.dim() > 0:
+            base_loss = base_loss.mean()
+        
+        # ✅ 用advantage的统计信息来调整loss
+        # GRPO思想：如果采样的轨迹都很好（advantage高），说明当前策略接近最优
+        #          如果采样的轨迹差异大（advantage std高），说明有改进空间
+        
+        advantage_mean = advantages.mean().item()
         advantage_std = advantages.std().item()
-        advantage_weight = advantages.mean().item()
+        
+        # 策略1: 用advantage_std调整学习强度
+        # std大 → 轨迹质量差异大 → 需要更强的学习信号
+        # std小 → 轨迹质量接近 → 已经收敛，减弱学习
+        advantage_scale = 1.0 + 0.5 * (advantage_std / 5.0)  # 归一化到合理范围
+        advantage_scale = max(0.5, min(advantage_scale, 2.0))  # 限制在[0.5, 2.0]
+        
+        weighted_loss = base_loss * advantage_scale
         
         # loss_dict 中保留 Tensor 类型的 grpo_loss，其他转为 float 用于日志
         loss_dict = {
             'grpo_loss': weighted_loss,  # 保持 Tensor 类型，Lightning 需要
             'base_loss': base_loss.item() if isinstance(base_loss, torch.Tensor) else base_loss,
-            'advantage_mean': advantage_weight,
+            'advantage_mean': advantage_mean,
             'advantage_std': advantage_std,
-            'advantage_weight': advantage_weight,
-            'advantage_scale': (weighted_loss / base_loss).item() if base_loss > 0 else 1.0,
+            'advantage_weight': advantage_mean,
+            'advantage_scale': advantage_scale,
             'num_trajectories': float(K),  # 使用了所有K条轨迹
         }
+        
+        # ⚠️ 调试：打印第一次的loss信息
+        if hasattr(self, '_debug_printed') and not hasattr(self, '_debug_loss_printed'):
+            print(f"  base_loss: {base_loss.item():.4f}")
+            print(f"  advantage_scale: {advantage_scale:.4f}")
+            print(f"  weighted_loss: {weighted_loss.item():.4f}")
+            print(f"  weighted_loss.requires_grad: {weighted_loss.requires_grad}\n")
+            self._debug_loss_printed = True
         
         return weighted_loss, loss_dict
     

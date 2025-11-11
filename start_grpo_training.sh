@@ -57,7 +57,6 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     experiment_name=grpo_diffusiondrive_$DATETIME \
     train_test_split=navtrain \
     split=trainval \
-    trainer.params.max_epochs=30 \
     cache_path="$CACHE_PATH" \
     use_cache_without_dataset=True \
     force_cache_computation=False \
@@ -66,7 +65,7 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     agent.lr=0.0001 \
     pretrained_checkpoint="$PRETRAINED_CHECKPOINT" \
     swanlab.enable=True \
-    swanlab.init.project="DiffusionDrive-GRPO" \
+    swanlab.init.project="DiffusionDrive-GRPO-debug" \
     swanlab.init.run_name="grpo_$DATETIME" \
     swanlab.init.experiment_name="grpo_$DATETIME" \
     grpo.trainer.num_samples=8 \
@@ -74,7 +73,11 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     grpo.reward.beta=1.0 \
     grpo.reward.lambda_weight=0.5 \
     grpo.reward.gamma=0.5 \
-    dataloader.params.batch_size=4
+    dataloader.params.batch_size=4 \
+    +debug_train_size=10 \
+    grpo.trainer.accumulation_steps=1 \
+    trainer.params.max_epochs=300 \
+    trainer.params.limit_val_batches=0
 
 if [ $? -eq 0 ]; then
     echo "=========================================="

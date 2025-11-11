@@ -11,7 +11,7 @@ import logging
 import hydra
 from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 import pytorch_lightning as pl
 
 from navsim.agents.abstract_agent import AbstractAgent
@@ -215,6 +215,15 @@ def main(cfg: DictConfig) -> None:
     
     # 构建 DataLoader
     print("🔄 构建 DataLoader...")
+    
+    # ✅ 过拟合实验：限制训练集大小为100条
+    debug_train_size = cfg.get('debug_train_size', None)
+    if debug_train_size is not None and debug_train_size > 0:
+        original_train_size = len(train_data)
+        debug_train_size = min(debug_train_size, original_train_size)
+        train_data = Subset(train_data, range(debug_train_size))
+        print(f"⚠️  过拟合实验模式：训练集 {original_train_size} → {debug_train_size} 条")
+    
     train_dataloader = DataLoader(train_data, **cfg.dataloader.params, shuffle=True)
     print(f"   训练样本数: {len(train_data)}")
     val_dataloader = DataLoader(val_data, **cfg.dataloader.params, shuffle=False)
