@@ -144,50 +144,42 @@ class GRPOTrainer:
         bs, K, T, _ = trajectories.shape
         device = trajectories.device
         
-        # 对每条采样轨迹计算去噪损失
-        total_loss = 0.0
-        loss_components = []
+        # 计算优势的统计信息用于加权
+        # 使用优势的平均值作为损失权重
+        advantage_weight = advantages.mean().item()
         
-        for k in range(K):
-            # 获取第 k 条轨迹
-            traj_k = trajectories[:, k, :, :]  # (bs, T, 3)
-            advantage_k = advantages[:, k]  # (bs,)
-            
-            # 使用模型的 forward_train 计算去噪损失
-            # 需要修改 forward 以支持指定目标轨迹
-            with torch.enable_grad():
-                # 模拟训练前向传播
-                predictions = self.model.forward(features, targets=targets)
-                
-                # 提取扩散损失（这里需要根据实际模型调整）
-                if 'diffusion_loss' in predictions:
-                    diffusion_loss = predictions['diffusion_loss']
-                elif 'trajectory_loss' in predictions:
-                    diffusion_loss = predictions['trajectory_loss']
-                else:
-                    # 回退：使用轨迹 L1 损失
-                    diffusion_loss = F.l1_loss(
-                        predictions['trajectory'], 
-                        targets['trajectory']
-                    )
-                
-                # 使用优势加权损失
-                weighted_loss = diffusion_loss * advantage_k.mean()
-                
-                total_loss += weighted_loss
-                loss_components.append(diffusion_loss.detach().mean().item())
+        # 只做一次前向传播，避免计算图冲突
+        predictions = self.model.forward(features, targets=targets)
         
-        # 平均损失
-        avg_loss = total_loss / K
+        # 提取扩散损失
+        if 'diffusion_loss' in predictions:
+            base_loss = predictions['diffusion_loss']
+        elif 'trajectory_loss' in predictions:
+            base_loss = predictions['trajectory_loss']
+        else:
+            # 回退：使用轨迹 L1 损失
+            base_loss = F.l1_loss(
+                predictions['trajectory'], 
+                targets['trajectory']
+            )
         
+        # 使用优势加权损失
+        # 如果平均优势为正，增加损失权重；如果为负，减少损失权重
+        # 添加归一化：将优势映射到 [0.5, 1.5] 范围，避免过大或过小
+        advantage_scale = torch.tensor(1.0 + 0.5 * np.tanh(advantage_weight), device=device)
+        weighted_loss = base_loss * advantage_scale
+        
+        # loss_dict 中保留 Tensor 类型的 grpo_loss，其他转为 float 用于日志
         loss_dict = {
-            'grpo_loss': avg_loss,
-            'avg_diffusion_loss': np.mean(loss_components),
+            'grpo_loss': weighted_loss,  # 保持 Tensor 类型，Lightning 需要
+            'base_loss': base_loss.item() if isinstance(base_loss, torch.Tensor) else base_loss,
             'advantage_mean': advantages.mean().item(),
             'advantage_std': advantages.std().item(),
+            'advantage_weight': advantage_weight,
+            'advantage_scale': advantage_scale.item(),
         }
         
-        return avg_loss, loss_dict
+        return weighted_loss, loss_dict
     
     def train_step(
         self,

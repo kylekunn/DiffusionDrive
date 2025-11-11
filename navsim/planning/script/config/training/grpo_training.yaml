@@ -65,15 +65,15 @@ trainer:
     
     accelerator: gpu
     strategy: ddp
-    precision: 16-mixed
+    precision: 32  # ❌ 手动优化模式下，16-mixed需要手动处理GradScaler，较复杂，暂用32
     num_nodes: 1
     
     num_sanity_val_steps: 0
     fast_dev_run: false
     
-    accumulate_grad_batches: 4  # 梯度累积以模拟更大的 batch size
-    gradient_clip_val: 1.0
-    gradient_clip_algorithm: norm
+    # accumulate_grad_batches: 4  # ❌ 手动优化模式不支持自动梯度累积
+    # gradient_clip_val: 1.0  # ❌ 手动优化模式不支持自动梯度裁剪
+    # gradient_clip_algorithm: norm  # 梯度裁剪和累积在 grpo_trainer.py 中手动完成
     default_root_dir: ${output_dir}
 
 # GRPO 专有配置

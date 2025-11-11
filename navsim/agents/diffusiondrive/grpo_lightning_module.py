@@ -3,6 +3,7 @@ GRPO Lightning Module
 用于 PyTorch Lightning 框架的 GRPO 训练模块
 """
 
+import torch
 import pytorch_lightning as pl
 from torch import Tensor
 from typing import Any, Dict, Optional, Tuple
@@ -37,6 +38,9 @@ class GRPOLightningModule(pl.LightningModule):
         self.agent = agent
         self._swanlab_context = swanlab_context or {}
         
+        # 使用手动优化模式，因为 GRPO 需要自定义优化流程
+        self.automatic_optimization = False
+        
         # 创建奖励计算器
         reward_config = grpo_config.get('reward', {})
         self.reward_computer = GRPORewardComputer(
@@ -69,23 +73,20 @@ class GRPOLightningModule(pl.LightningModule):
         self, 
         batch: Tuple[Dict[str, Tensor], Dict[str, Tensor]], 
         batch_idx: int
-    ) -> Tensor:
+    ):
         """
-        训练步骤
+        训练步骤（手动优化模式）
         
         Args:
             batch: (features, targets) 元组
             batch_idx: batch 索引
-            
-        Returns:
-            loss: 损失值
         """
         features, targets = batch
         
-        # 获取优化器
+        # 获取优化器（手动优化模式）
         optimizer = self.optimizers()
         
-        # 执行 GRPO 训练步骤
+        # 执行 GRPO 训练步骤（内部包含 backward 和 step）
         metrics = self.grpo_trainer.train_step(
             features=features,
             targets=targets,
@@ -94,21 +95,33 @@ class GRPOLightningModule(pl.LightningModule):
         
         # 记录指标
         batch_size = features.get('camera_feature', features.get('image')).shape[0]
+        
+        # 选择重要指标显示在进度条
+        prog_bar_metrics = ['grpo_loss', 'reward_total', 'advantage_mean']
+        
         for key, value in metrics.items():
+            # Lightning 的 log 可以处理 Tensor，会自动调用 .item()
             self.log(
                 f"train/{key}", 
                 value, 
                 on_step=True, 
                 on_epoch=True, 
-                prog_bar=True, 
+                prog_bar=(key in prog_bar_metrics),
                 sync_dist=True,
                 batch_size=batch_size
             )
         
-        # SwanLab 记录
-        self._log_to_swanlab(metrics, "train")
+        # SwanLab 记录 - 需要将 Tensor 转换为 float
+        swanlab_metrics = {}
+        for key, value in metrics.items():
+            if isinstance(value, torch.Tensor):
+                swanlab_metrics[key] = value.item()
+            else:
+                swanlab_metrics[key] = value
+        self._log_to_swanlab(swanlab_metrics, "train")
         
-        return metrics['grpo_loss']
+        # 手动优化模式下不需要返回 loss
+        # 但可以返回 None 或用于日志的字典
     
     def validation_step(
         self, 
@@ -166,6 +179,16 @@ class GRPOLightningModule(pl.LightningModule):
     def configure_optimizers(self):
         """配置优化器"""
         return self.agent.get_optimizers()
+    
+    def on_train_epoch_end(self):
+        """
+        每个训练 epoch 结束时调用
+        在手动优化模式下，需要手动更新学习率调度器
+        """
+        # 手动优化模式下需要手动调用学习率调度器
+        lr_scheduler = self.lr_schedulers()
+        if lr_scheduler is not None:
+            lr_scheduler.step()
     
     def _log_to_swanlab(self, metrics: Dict[str, float], logging_prefix: str) -> None:
         """
