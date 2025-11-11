@@ -77,3 +77,4 @@ python -u navsim/planning/script/run_training.py \
     swanlab.init.project=DiffusionDrive \
     swanlab.init.run_name=training_diffusiondrive_agent_$DATETIME \
     swanlab.init.experiment_name=training_diffusiondrive_agent_$DATETIME
+    # agent.checkpoint_path=/home/kun/code/DiffusionDrive/data/checkpoints/diffusiondrive_navsim_88p1_PDMS

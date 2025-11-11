@@ -57,7 +57,7 @@ trainer:
     num_sanity_val_steps: 0  # number of validation steps to run before training begins
     fast_dev_run: false  # runs 1 batch of train/val/test for sanity
 
-    accumulate_grad_batches: 1  # accumulates gradients every n batches
+    accumulate_grad_batches: 11  # accumulates gradients every n batches
     # track_grad_norm: -1  # logs the p-norm for inspection
     gradient_clip_val: 0.0  # value to clip gradients
     gradient_clip_algorithm: norm  # [value, norm] method to clip gradients
