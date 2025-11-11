@@ -163,32 +163,52 @@ class GRPOTrainer:
         bs, K, T, _ = trajectories.shape
         device = trajectories.device
         
-        # 计算优势的统计信息用于加权
-        # 使用优势的平均值作为损失权重
-        advantage_weight = advantages.mean().item()
+        # ✅ 改进的GRPO策略：选择优势最高的轨迹作为"伪标签"
+        # 原策略问题：advantage_mean 理论上就是0，导致加权无效
         
-        # 只做一次前向传播，避免计算图冲突
-        predictions = self.model.forward(features, targets=targets)
+        # 1. 找到每个batch中优势最高的轨迹索引
+        best_idx = advantages.argmax(dim=1)  # (bs,)
         
-        # 提取扩散损失
+        # 2. 提取最佳轨迹作为"伪专家轨迹"
+        best_trajectories = torch.zeros(bs, T, 3, device=device)
+        for i in range(bs):
+            best_trajectories[i] = trajectories[i, best_idx[i]]
+        
+        # 3. 使用最佳轨迹引导模型训练
+        # 创建一个新的target，用最佳轨迹替换专家轨迹
+        mixed_targets = targets.copy() if isinstance(targets, dict) else {}
+        for key in targets:
+            if key == 'trajectory':
+                # 混合专家轨迹和最佳采样轨迹 (0.3专家 + 0.7最佳采样)
+                mixed_targets[key] = 0.3 * targets[key] + 0.7 * best_trajectories
+            else:
+                mixed_targets[key] = targets[key]
+        
+        # 4. 前向传播
+        predictions = self.model.forward(features, targets=mixed_targets)
+        
+        # 5. 提取基础损失
         if 'diffusion_loss' in predictions:
             base_loss = predictions['diffusion_loss']
         elif 'trajectory_loss' in predictions:
             base_loss = predictions['trajectory_loss']
         else:
-            # 回退：使用轨迹 L1 损失
             base_loss = F.l1_loss(
                 predictions['trajectory'], 
-                targets['trajectory']
+                mixed_targets['trajectory']
             )
         
-        # ✅ 使用指数加权：效果更强，优势信号更明显
-        # advantage > 0 → scale > 1.0 (增强学习)
-        # advantage < 0 → scale < 1.0 (减弱学习)
-        # advantage = 0 → scale = 1.0 (保持不变)
-        advantage_scale = torch.exp(torch.tensor(advantage_weight * 0.5, device=device))
-        # 限制范围防止过度放大/缩小
-        advantage_scale = torch.clamp(advantage_scale, 0.3, 3.0)
+        # 6. 计算加权系数（基于优势的离散程度）
+        # std越大说明轨迹差异越大，训练信号越强
+        advantage_std = advantages.std().item()
+        advantage_weight = advantages.mean().item()  # 保留用于监控
+        
+        # 使用 std 来调整损失权重：std大时增强学习
+        # std > 3.0 → scale > 1.0 (好的信号，增强学习)
+        # std < 2.0 → scale < 1.0 (差的信号，减弱学习)
+        advantage_scale = torch.tensor(0.5 + 0.2 * advantage_std, device=device)
+        advantage_scale = torch.clamp(advantage_scale, 0.3, 2.0)
+        
         weighted_loss = base_loss * advantage_scale
         
         # loss_dict 中保留 Tensor 类型的 grpo_loss，其他转为 float 用于日志

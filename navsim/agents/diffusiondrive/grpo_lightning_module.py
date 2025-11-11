@@ -120,6 +120,9 @@ class GRPOLightningModule(pl.LightningModule):
                 swanlab_metrics[key] = value
         self._log_to_swanlab(swanlab_metrics, "train")
         
+        # ✅ 清晰打印关键指标（每个step一行）
+        self._print_training_metrics(batch_idx, metrics)
+        
         # 手动优化模式下不需要返回 loss
         # 但可以返回 None 或用于日志的字典
     
@@ -179,6 +182,40 @@ class GRPOLightningModule(pl.LightningModule):
     def configure_optimizers(self):
         """配置优化器"""
         return self.agent.get_optimizers()
+    
+    def _print_training_metrics(self, batch_idx: int, metrics: Dict[str, any]):
+        """
+        清晰打印训练指标（每个step一行）
+        Args:
+            batch_idx: batch索引
+            metrics: 指标字典
+        """
+        # 提取值（处理Tensor）
+        def get_value(v):
+            if isinstance(v, torch.Tensor):
+                return v.item()
+            return v
+        
+        # 当前epoch
+        epoch = self.current_epoch
+        
+        # 关键指标
+        grpo_loss = get_value(metrics.get('grpo_loss', 0))
+        base_loss = get_value(metrics.get('base_loss', 0))
+        adv_mean = get_value(metrics.get('advantage_mean', 0))
+        adv_std = get_value(metrics.get('advantage_std', 0))
+        adv_weight = get_value(metrics.get('advantage_weight', 0))
+        adv_scale = get_value(metrics.get('advantage_scale', 0))
+        
+        # 奖励分量
+        reward_sim = get_value(metrics.get('reward_similarity', 0))
+        reward_kin = get_value(metrics.get('reward_kinematic', 0))
+        reward_total = get_value(metrics.get('reward_total', 0))
+        
+        # 格式化打印（单行）
+        print(f"[E{epoch:02d}/Step{batch_idx:04d}] Loss: grpo={grpo_loss:7.4f} base={base_loss:7.4f} | "
+              f"Adv: mean={adv_mean:+.2e} std={adv_std:6.3f} weight={adv_weight:+7.4f} scale={adv_scale:6.3f} | "
+              f"Reward: sim={reward_sim:7.3f} kin={reward_kin:7.3f} tot={reward_total:7.3f}")
     
     def on_train_epoch_end(self):
         """

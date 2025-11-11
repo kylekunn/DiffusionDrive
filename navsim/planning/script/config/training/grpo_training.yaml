@@ -70,6 +70,7 @@ trainer:
     
     num_sanity_val_steps: 0
     fast_dev_run: false
+    enable_progress_bar: false  # ✅ 禁用进度条，使用自定义清晰打印
     
     # accumulate_grad_batches: 4  # ❌ 手动优化模式不支持自动梯度累积
     # gradient_clip_val: 1.0  # ❌ 手动优化模式不支持自动梯度裁剪
