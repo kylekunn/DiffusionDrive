@@ -160,6 +160,17 @@ def main(cfg: DictConfig) -> None:
         init_config.setdefault("grpo_num_samples", cfg.grpo.trainer.num_samples)
         init_config.setdefault("grpo_alpha", cfg.grpo.reward.alpha)
         init_config.setdefault("grpo_beta", cfg.grpo.reward.beta)
+        # ✅ 记录更多关键超参
+        init_config.setdefault("agent_lr", cfg.agent.lr)
+        init_config.setdefault("grpo_temperature", cfg.grpo.trainer.temperature)
+        init_config.setdefault("grpo_accumulation_steps", cfg.grpo.trainer.accumulation_steps)
+        init_config.setdefault("grpo_clip_grad_norm", cfg.grpo.trainer.clip_grad_norm)
+        init_config.setdefault("grpo_use_expert_as_input", cfg.grpo.trainer.use_expert_as_input)
+        init_config.setdefault("grpo_lambda_weight", cfg.grpo.reward.lambda_weight)
+        init_config.setdefault("grpo_gamma", cfg.grpo.reward.gamma)
+        init_config.setdefault("trainer_strategy", cfg.trainer.params.strategy)
+        init_config.setdefault("trainer_precision", cfg.trainer.params.precision)
+        init_config.setdefault("dataloader_num_workers", cfg.dataloader.params.num_workers)
         init_kwargs["config"] = init_config
         
         try:
@@ -217,6 +228,17 @@ def main(cfg: DictConfig) -> None:
             wandb_config.setdefault("grpo_num_samples", cfg.grpo.trainer.num_samples)
             wandb_config.setdefault("grpo_alpha", cfg.grpo.reward.alpha)
             wandb_config.setdefault("grpo_beta", cfg.grpo.reward.beta)
+            # ✅ 记录更多关键超参
+            wandb_config.setdefault("agent_lr", cfg.agent.lr)
+            wandb_config.setdefault("grpo_temperature", cfg.grpo.trainer.temperature)
+            wandb_config.setdefault("grpo_accumulation_steps", cfg.grpo.trainer.accumulation_steps)
+            wandb_config.setdefault("grpo_clip_grad_norm", cfg.grpo.trainer.clip_grad_norm)
+            wandb_config.setdefault("grpo_use_expert_as_input", cfg.grpo.trainer.use_expert_as_input)
+            wandb_config.setdefault("grpo_lambda_weight", cfg.grpo.reward.lambda_weight)
+            wandb_config.setdefault("grpo_gamma", cfg.grpo.reward.gamma)
+            wandb_config.setdefault("trainer_strategy", cfg.trainer.params.strategy)
+            wandb_config.setdefault("trainer_precision", cfg.trainer.params.precision)
+            wandb_config.setdefault("dataloader_num_workers", cfg.dataloader.params.num_workers)
             init_kwargs["config"] = wandb_config
             
             wandb.init(**init_kwargs)
