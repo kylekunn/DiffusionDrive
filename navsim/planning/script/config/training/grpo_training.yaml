@@ -110,7 +110,6 @@ grpo:
   # GRPO Trainer 配置
   trainer:
     num_samples: 6            # ✅ K: 采样K次+训练K次=2K次forward，降低K
-    use_expert_as_input: true # 是否以专家轨迹为扩散输入
     clip_grad_norm: 1.0       # 梯度裁剪
     temperature: 2.0          # ✅ 进一步提高温度以强化多样性（原1.0→1.5→2.0）
     accumulation_steps: 16    # ✅ 增加累积保持有效batch，4*6*16*2 = 768

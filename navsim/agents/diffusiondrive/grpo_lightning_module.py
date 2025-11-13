@@ -63,7 +63,6 @@ class GRPOLightningModule(pl.LightningModule):
             model=agent,
             reward_computer=self.reward_computer,
             num_samples=trainer_config.get('num_samples', 8),
-            use_expert_as_input=trainer_config.get('use_expert_as_input', True),
             clip_grad_norm=trainer_config.get('clip_grad_norm', 1.0),
             temperature=trainer_config.get('temperature', 1.0),
             accumulation_steps=trainer_config.get('accumulation_steps', 1),  # ✅ 梯度累积
@@ -155,7 +154,6 @@ class GRPOLightningModule(pl.LightningModule):
         self.agent.eval()
         trajectories, _ = self.grpo_trainer.sample_trajectories(
             features=features,
-            expert_trajectory=targets['trajectory'],
             deterministic=True
         )
         

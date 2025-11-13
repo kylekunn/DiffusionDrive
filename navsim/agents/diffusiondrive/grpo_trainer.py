@@ -28,7 +28,6 @@ class GRPOTrainer:
         model: nn.Module,
         reward_computer: GRPORewardComputer,
         num_samples: int = 8,  # K: 每个场景采样的轨迹数量
-        use_expert_as_input: bool = True,  # 是否以专家轨迹为输入生成轨迹
         clip_grad_norm: float = 1.0,  # 梯度裁剪
         temperature: float = 1.0,  # 采样温度
         accumulation_steps: int = 1,  # ✅ 梯度累积步数
@@ -36,7 +35,6 @@ class GRPOTrainer:
         self.model = model
         self.reward_computer = reward_computer
         self.num_samples = num_samples
-        self.use_expert_as_input = use_expert_as_input
         self.clip_grad_norm = clip_grad_norm
         self.temperature = temperature
         self.accumulation_steps = accumulation_steps
@@ -74,7 +72,6 @@ class GRPOTrainer:
     def sample_trajectories(
         self,
         features: Dict[str, torch.Tensor],
-        expert_trajectory: Optional[torch.Tensor] = None,
         deterministic: bool = False
     ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
         """
@@ -122,7 +119,6 @@ class GRPOTrainer:
         
         sampling_info = {
             'num_samples': self.num_samples,
-            'use_expert_input': self.use_expert_as_input,
             'parallel_forward': True,
         }
         
@@ -301,7 +297,6 @@ class GRPOTrainer:
         with torch.no_grad():
             trajectories, sampling_info = self.sample_trajectories(
                 features=features,
-                expert_trajectory=targets['trajectory'],
                 deterministic=False
             )
         
