@@ -42,6 +42,35 @@ class GRPOTrainer:
         self.accumulation_steps = accumulation_steps
         self._accumulation_counter = 0  # 累积计数器
     
+    def _infer_batch_size(self, features: Dict[str, torch.Tensor]) -> int:
+        """
+        推断 batch 大小。优先使用 camera_feature，否则取第一个张量的 batch 维。
+        """
+        if 'camera_feature' in features and isinstance(features['camera_feature'], torch.Tensor):
+            return features['camera_feature'].shape[0]
+        for value in features.values():
+            if isinstance(value, torch.Tensor) and value.dim() > 0:
+                return value.shape[0]
+        raise ValueError("无法从 features 推断 batch 大小：未找到具有 batch 维度的张量")
+    
+    def _repeat_features(self, features: Dict[str, torch.Tensor], repeats: int) -> Dict[str, torch.Tensor]:
+        """
+        将特征在 batch 维度重复 repeats 次，用于并行组内采样。
+        - 仅对 Tensor 类型在 dim=0 上做 repeat_interleave
+        - 非 Tensor 保持不变
+        """
+        repeated: Dict[str, torch.Tensor] = {}
+        for key, value in features.items():
+            if isinstance(value, torch.Tensor):
+                if value.dim() == 0:
+                    # 标量不重复，直接使用
+                    repeated[key] = value
+                else:
+                    repeated[key] = torch.repeat_interleave(value, repeats, dim=0)
+            else:
+                repeated[key] = value
+        return repeated
+    
     def sample_trajectories(
         self,
         features: Dict[str, torch.Tensor],
@@ -60,7 +89,7 @@ class GRPOTrainer:
             trajectories: (bs, K, T, 3) 采样的轨迹
             sampling_info: 采样过程的信息字典
         """
-        bs = features['camera_feature'].shape[0]
+        bs = self._infer_batch_size(features)
         device = features['camera_feature'].device
         
         # 获取模型组件（假设 model 是 TransfuserAgent）
@@ -69,26 +98,32 @@ class GRPOTrainer:
         else:
             transfuser_model = self.model
         
-        # 采样多条轨迹
-        all_trajectories = []
+        # 并行组内采样：将特征在 batch 维度重复 K 次，单次 forward 输出 (bs*K, T, 3)
+        K = self.num_samples
+        repeated_features = self._repeat_features(features, repeats=K)
+        temperature = 0.0 if deterministic else float(self.temperature)
         
-        for k in range(self.num_samples):
-            # 每次采样都需要重新前向传播（因为有随机噪声）
-            traj = self._sample_single_trajectory(
-                features=features,
-                transfuser_model=transfuser_model,
-                expert_trajectory=expert_trajectory if self.use_expert_as_input else None,
-                deterministic=deterministic,
-                temperature=self.temperature if not deterministic else 0.0
-            )
-            all_trajectories.append(traj)
+        with torch.no_grad():
+            outputs = transfuser_model(repeated_features, targets=None)
+            trajectories_flat = outputs['trajectory']  # (bs*K, T, 3)
+            
+            # 注入独立噪声以增强采样多样性（仅在非确定性模式）
+            if temperature > 0:
+                # 位置噪声
+                position_noise = torch.randn_like(trajectories_flat[..., :2], device=trajectories_flat.device) * (1.0 * temperature)
+                trajectories_flat[..., :2] = trajectories_flat[..., :2] + position_noise
+                # 航向噪声
+                heading_noise = torch.randn_like(trajectories_flat[..., 2:3], device=trajectories_flat.device) * (0.3 * temperature)
+                trajectories_flat[..., 2:3] = trajectories_flat[..., 2:3] + heading_noise
         
-        # 堆叠所有轨迹
-        trajectories = torch.stack(all_trajectories, dim=1)  # (bs, K, T, 3)
+        # reshape 回 (bs, K, T, 3)
+        T = trajectories_flat.shape[1]
+        trajectories = trajectories_flat.view(bs, K, T, 3).contiguous()
         
         sampling_info = {
             'num_samples': self.num_samples,
             'use_expert_input': self.use_expert_as_input,
+            'parallel_forward': True,
         }
         
         return trajectories, sampling_info
