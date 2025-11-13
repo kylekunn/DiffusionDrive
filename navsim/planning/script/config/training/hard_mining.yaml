@@ -1,0 +1,89 @@
+# 离线难例挖掘专用配置（默认只从训练集挖掘：train_test_split=navtrain）
+
+hydra:
+  run:
+    dir: ${output_dir}
+  output_subdir: ${output_dir}/code/hydra
+  searchpath:
+    - pkg://navsim.planning.script.config.common
+  job:
+    chdir: False
+
+defaults:
+  - default_common
+  - default_evaluation
+  - default_train_val_test_log_split
+  - agent: diffusiondrive_agent
+  - override /train_test_split: navtrain
+  - _self_
+
+split: trainval
+
+# 运行产出目录与数据根路径（提供环境变量缺省值）
+experiment_name: hard_mining
+output_dir: ${oc.env:NAVSIM_EXP_ROOT,${hydra:runtime.cwd}/experiments}/${experiment_name}/${experiment_uid}
+navsim_log_path: ${oc.env:OPENSCENE_DATA_ROOT,${hydra:runtime.cwd}/data}/navsim_logs/${train_test_split.data_split}
+sensor_blobs_path: ${oc.env:OPENSCENE_DATA_ROOT,${hydra:runtime.cwd}/data}/sensor_blobs/${train_test_split.data_split}
+
+# 复用与训练一致的缓存与日志设置（优先使用 NAVSIM_CACHE_PATH，否则默认 data/cache）
+cache_path: ${oc.env:NAVSIM_CACHE_PATH,${hydra:runtime.cwd}/data/cache}
+use_cache_without_dataset: true
+force_cache_computation: false
+
+pretrained_checkpoint: /home/kun/code/DiffusionDrive/data/checkpoints/diffusiondrive_navsim_88p1_PDMS
+seed: 42
+
+# DataLoader（用于离线挖掘批量评估）
+dataloader:
+  params:
+    batch_size: 32
+    num_workers: 8
+    pin_memory: true
+    prefetch_factor: 2
+
+trainer:
+  params:
+    max_epochs: 1
+    accelerator: gpu
+    strategy: ddp
+    precision: 32
+    num_nodes: 1
+    num_sanity_val_steps: 0
+    fast_dev_run: false
+    default_root_dir: ${output_dir}
+
+# 为了能直接运行，提供 agent 所需资源的默认路径（可用命令行覆盖）
+agent:
+  config:
+    bkb_path: ${oc.env:RESNET_MODEL_PATH,/home/kun/code/DiffusionDrive/data/resnet34.a1_in1k/pytorch_model.bin}
+    plan_anchor_path: ${oc.env:KMEANS_PATH,/home/kun/code/DiffusionDrive/data/kmeans_navsim_traj_20.npy}
+
+grpo:
+  reward:
+    alpha: 2.0
+    beta: 1.0
+    lambda_weight: 0.5
+    gamma: 0.5
+    max_acceleration: 4.0
+    max_steering_rate: 0.5
+    max_speed: 15.0
+    dt: 0.5
+  trainer:
+    num_samples: 8
+    clip_grad_norm: 1.0
+    temperature: 2.0
+    accumulation_steps: 16
+
+# 挖掘器自定义参数（可在命令行 +mining.xxx 覆盖）
+mining:
+  output_cache_path: null     # 默认为 ${cache_path}_mined
+  top_percent: 0.1            # 取最难前10%
+  max_samples: 0              # 0 表示不限制数量
+  num_samples: ${grpo.trainer.num_samples}
+  temperature: ${grpo.trainer.temperature}
+  batch_size: ${dataloader.params.batch_size}
+  num_workers: ${dataloader.params.num_workers}
+  autocast_enable: true
+  autocast_dtype: float16
+
+
