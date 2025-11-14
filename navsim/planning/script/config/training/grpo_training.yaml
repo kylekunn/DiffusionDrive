@@ -113,6 +113,7 @@ grpo:
     clip_grad_norm: 1.0       # 梯度裁剪
     temperature: 2.0          # ✅ 进一步提高温度以强化多样性（原1.0→1.5→2.0）
     accumulation_steps: 16    # ✅ 增加累积保持有效batch，4*6*16*2 = 768
+    kl_coef: 0.0              # ✅ 轻量KL正则（参考策略的L2），默认关闭；如需启用设 >0
   
   # 混合训练（可选：同时使用标准监督损失）
   use_mixed_training: false   # 是否混合标准训练

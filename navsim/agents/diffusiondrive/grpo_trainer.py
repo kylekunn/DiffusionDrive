@@ -4,6 +4,7 @@ GRPO (Group Relative Policy Optimization) Trainer
 """
 
 from typing import Dict, List, Optional, Tuple
+import copy
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -31,6 +32,7 @@ class GRPOTrainer:
         clip_grad_norm: float = 1.0,  # 梯度裁剪
         temperature: float = 1.0,  # 采样温度
         accumulation_steps: int = 1,  # ✅ 梯度累积步数
+        kl_coef: float = 0.0,  # ✅ 轻量KL正则系数（基于参考策略的L2）
     ):
         self.model = model
         self.reward_computer = reward_computer
@@ -38,7 +40,20 @@ class GRPOTrainer:
         self.clip_grad_norm = clip_grad_norm
         self.temperature = temperature
         self.accumulation_steps = accumulation_steps
+        self.kl_coef = float(kl_coef) if kl_coef is not None else 0.0
         self._accumulation_counter = 0  # 累积计数器
+        
+        # ✅ 冻结参考策略（深拷贝当前模型）
+        self._model_ref: Optional[nn.Module] = None
+        if self.kl_coef > 0.0:
+            try:
+                self._model_ref = copy.deepcopy(model).eval()
+                for p in self._model_ref.parameters():
+                    p.requires_grad_(False)
+            except Exception:
+                # 拷贝失败则禁用KL
+                self._model_ref = None
+                self.kl_coef = 0.0
     
     def _infer_batch_size(self, features: Dict[str, torch.Tensor]) -> int:
         """
@@ -254,6 +269,31 @@ class GRPOTrainer:
         
         weighted_loss = base_loss * advantage_scale
         
+        # ✅ 轻量 KL 正则（参考策略输出 vs 当前输出）：使用轨迹的 L2/MSE 作为KL近似
+        kl_loss_val = 0.0
+        if self.kl_coef > 0.0 and self._model_ref is not None:
+            try:
+                # 将参考策略移动到与当前模型相同设备
+                try:
+                    model_device = next(self.model.parameters()).device
+                    self._model_ref.to(model_device)
+                except Exception:
+                    pass
+                with torch.no_grad():
+                    ref_outputs = self._model_ref(features, targets=targets)
+                # 当前预测（若上面用trajectory_loss分支，则需要再次拿trajectory）
+                if 'trajectory' in predictions and 'trajectory' in ref_outputs:
+                    pred_traj = predictions['trajectory']
+                    ref_traj = ref_outputs['trajectory']
+                    kl_like = F.mse_loss(pred_traj, ref_traj, reduction='mean')
+                else:
+                    kl_like = torch.as_tensor(0.0, device=weighted_loss.device)
+                weighted_loss = weighted_loss + self.kl_coef * kl_like
+                kl_loss_val = float(kl_like.item())
+            except Exception:
+                # 安全降级：忽略KL
+                pass
+        
         # loss_dict 中保留 Tensor 类型的 grpo_loss，其他转为 float 用于日志
         loss_dict = {
             'grpo_loss': weighted_loss,  # 保持 Tensor 类型，Lightning 需要
@@ -263,6 +303,8 @@ class GRPOTrainer:
             'advantage_weight': advantage_mean,
             'advantage_scale': advantage_scale,
             'num_trajectories': float(K),  # 使用了所有K条轨迹
+            'kl_loss': kl_loss_val,
+            'kl_coef': float(self.kl_coef),
         }
         
         # ⚠️ 调试：打印第一次的loss信息

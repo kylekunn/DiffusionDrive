@@ -7,6 +7,7 @@ import torch
 import pytorch_lightning as pl
 from torch import Tensor
 from typing import Any, Dict, Optional, Tuple
+import math
 
 from navsim.agents.abstract_agent import AbstractAgent
 from navsim.agents.diffusiondrive.grpo_trainer import GRPOTrainer
@@ -66,6 +67,7 @@ class GRPOLightningModule(pl.LightningModule):
             clip_grad_norm=trainer_config.get('clip_grad_norm', 1.0),
             temperature=trainer_config.get('temperature', 1.0),
             accumulation_steps=trainer_config.get('accumulation_steps', 1),  # ✅ 梯度累积
+            kl_coef=trainer_config.get('kl_coef', 0.0),
         )
         
         # 是否混合标准训练
@@ -231,7 +233,36 @@ class GRPOLightningModule(pl.LightningModule):
         num_traj = get_value(metrics.get('num_trajectories', 0))
         
         # 格式化打印（单行）
-        print(f"[E{epoch:02d}/Step{batch_idx:04d}] Loss: grpo={grpo_loss:7.4f} base={base_loss:7.4f} | "
+        # 计算总epoch与每epoch步数（手动推断）
+        total_epochs = getattr(getattr(self, "trainer", None), "max_epochs", 0)
+        steps_per_epoch = getattr(self, "_steps_per_epoch", None)
+        if steps_per_epoch is None:
+            steps_per_epoch = 0
+            trainer = getattr(self, "trainer", None)
+            if trainer is not None:
+                # 1) 优先尝试从训练 DataLoader 推断
+                try:
+                    # Lightning 内部数据源（兼容性最佳的方式）
+                    dl_source = getattr(trainer._data_connector, "_train_dataloader_source", None)
+                    if dl_source is not None:
+                        dl = dl_source.dataloader()
+                        if hasattr(dl, "__len__"):
+                            raw_len = len(dl)
+                            limit = getattr(trainer, "limit_train_batches", 1.0)
+                            if isinstance(limit, float):
+                                steps_per_epoch = int(math.ceil(raw_len * float(limit)))
+                            elif isinstance(limit, int):
+                                steps_per_epoch = min(limit, raw_len)
+                            else:
+                                steps_per_epoch = raw_len
+                except Exception:
+                    pass
+                # 2) 回退：尝试使用可能存在的属性
+                if not steps_per_epoch:
+                    steps_per_epoch = int(getattr(trainer, "num_training_batches", 0) or 0)
+            setattr(self, "_steps_per_epoch", steps_per_epoch)
+
+        print(f"[E{epoch:02d}/{total_epochs}][Step{batch_idx:04d}/{steps_per_epoch}] Loss: grpo={grpo_loss:7.4f} base={base_loss:7.4f} | "
               f"Adv: mean={adv_mean:+.2e} std={adv_std:6.3f} scale={adv_scale:6.3f} K={num_traj:.0f} | "
               f"Reward: sim={reward_sim:7.3f} kin={reward_kin:7.3f} tot={reward_total:7.3f} | "
               f"LR: {current_lr:.2e}")
