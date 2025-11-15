@@ -63,7 +63,7 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     force_cache_computation=False \
     agent.config.bkb_path="$RESNET_MODEL_PATH" \
     agent.config.plan_anchor_path="$KMEANS_PATH" \
-    agent.lr=0.0001 \
+    agent.lr=0.00005 \
     pretrained_checkpoint="$PRETRAINED_CHECKPOINT" \
     swanlab.enable=True \
     swanlab.init.project="DiffusionDrive-GRPO" \
@@ -71,26 +71,22 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     swanlab.init.experiment_name="grpo_$DATETIME" \
     wandb.enable=True \
     wandb.init.name="grpo_$DATETIME" \
-    grpo.reward.alpha=2.0 \
-    grpo.reward.beta=1.0 \
-    grpo.reward.lambda_weight=0.5 \
-    grpo.reward.gamma=0.5 \
-    grpo.trainer.temperature=2.0 \
+    grpo.reward.alpha=3.0 \
+    grpo.reward.beta=0.5 \
+    grpo.reward.lambda_weight=0.3 \
+    grpo.reward.gamma=0.3 \
+    grpo.trainer.temperature=1.0 \
     grpo.trainer.clip_grad_norm=1.0 \
-    grpo.trainer.kl_coef=0.1 \
-    grpo.trainer.num_samples=6 \
+    grpo.trainer.kl_coef=0.5 \
+    grpo.trainer.num_samples=2 \
     dataloader.params.batch_size=6 \
     dataloader.params.num_workers=8 \
     grpo.trainer.accumulation_steps=16 \
     trainer.params.limit_val_batches=0 \
     trainer.params.strategy=ddp \
     trainer.params.precision=32 \
-    trainer.params.max_epochs=50
-    # 过拟合实验
-    # trainer.params.max_epochs=200 \
-    # +debug_train_size=100 \
-    # grpo.trainer.kl_coef=0.0 \
-    # grpo.trainer.num_samples=1 
+    trainer.params.max_epochs=300 \
+    +debug_train_size=100
 
 if [ $? -eq 0 ]; then
     echo "=========================================="

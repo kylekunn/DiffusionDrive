@@ -369,9 +369,47 @@ class GRPOTrainer:
             expert_trajectory=expert_trajectory,
             features=features
         )
-        
+
         # 3. 计算优势
         advantages = self.reward_computer.compute_advantages(rewards)
+
+        # ✅ 额外日志：查看优势权重与奖励的关系（一次性或低频打印）
+        if not hasattr(self, "_debug_weight_reward_logged"):
+            try:
+                with torch.no_grad():
+                    rewards_flat = rewards.reshape(-1)  # (bs*K,)
+                    advantages_flat = advantages.reshape(-1)
+
+                    # 使用与 compute_grpo_loss 相同的权重计算方式
+                    weights = torch.relu(advantages_flat)
+                    if weights.sum() <= 0:
+                        weights = torch.ones_like(weights)
+                    weights = weights / (weights.sum() + 1e-8)
+
+                    weight_min = float(weights.min().item())
+                    weight_max = float(weights.max().item())
+                    weight_mean = float(weights.mean().item())
+
+                    reward_mean = float(rewards_flat.mean().item())
+
+                    # 按权重排序后前 10% 样本的平均 reward
+                    num_samples = rewards_flat.numel()
+                    top_k = max(1, int(0.1 * num_samples))
+                    topk_vals, topk_idx = torch.topk(weights, top_k)
+                    topk_reward_mean = float(rewards_flat[topk_idx].mean().item())
+
+                    print("\n🔎 GRPO Weight-Reward Debug:")
+                    print(
+                        f"  weights: min={weight_min:.4f}, max={weight_max:.4f}, mean={weight_mean:.4f}"
+                    )
+                    print(
+                        f"  rewards: mean={reward_mean:.4f}, top10%_weighted_mean={topk_reward_mean:.4f}, "
+                        f"num_samples={num_samples}"
+                    )
+            except Exception as e:  # noqa: BLE001
+                print(f"[GRPOTrainer] Weight-Reward debug logging failed: {e}")
+
+            self._debug_weight_reward_logged = True
         
         # 4. 计算 GRPO 损失并更新
         self.model.train()  # 切换到训练模式
