@@ -91,11 +91,13 @@ class GRPOLightningModule(pl.LightningModule):
         # 获取优化器（手动优化模式）
         optimizer = self.optimizers()
         
-        # 执行 GRPO 训练步骤（内部包含 backward 和 step）
+        # 执行 GRPO 训练步骤
+        # 使用 Lightning 提供的 manual_backward，确保在 DDP 等场景下梯度正确同步
         metrics = self.grpo_trainer.train_step(
             features=features,
             targets=targets,
-            optimizer=optimizer
+            optimizer=optimizer,
+            backward_fn=self.manual_backward,
         )
         
         # ✅ 添加学习率到 metrics

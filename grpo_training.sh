@@ -13,7 +13,8 @@ MAP_ROOT="/home/kun/code/DiffusionDrive/data/maps"
 
 # 预训练模型路径（必须提供）
 # 这是标准训练得到的模型，将作为 GRPO 微调的起点
-PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/diffusiondrive_navsim_88p1_PDMS"
+# PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/diffusiondrive_navsim_88p1_PDMS"
+PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/my_ckpt"
 # PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/my_ckpt"
 
 # 抑制 OpenSSL 3.x legacy provider 警告
@@ -70,7 +71,6 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     swanlab.init.experiment_name="grpo_$DATETIME" \
     wandb.enable=True \
     wandb.init.name="grpo_$DATETIME" \
-    grpo.trainer.num_samples=8 \
     grpo.reward.alpha=2.0 \
     grpo.reward.beta=1.0 \
     grpo.reward.lambda_weight=0.5 \
@@ -78,7 +78,8 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     grpo.trainer.temperature=2.0 \
     grpo.trainer.clip_grad_norm=1.0 \
     grpo.trainer.kl_coef=0.1 \
-    dataloader.params.batch_size=16 \
+    grpo.trainer.num_samples=6 \
+    dataloader.params.batch_size=6 \
     dataloader.params.num_workers=8 \
     grpo.trainer.accumulation_steps=16 \
     trainer.params.limit_val_batches=0 \

@@ -3,7 +3,7 @@ GRPO (Group Relative Policy Optimization) Trainer
 用于端到端自动驾驶模型的开环微调
 """
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Callable
 import copy
 import torch
 import torch.nn as nn
@@ -104,28 +104,27 @@ class GRPOTrainer:
         bs = self._infer_batch_size(features)
         device = features['camera_feature'].device
         
-        # 获取模型组件（假设 model 是 TransfuserAgent）
-        if hasattr(self.model, '_transfuser_model'):
-            transfuser_model = self.model._transfuser_model
-        else:
-            transfuser_model = self.model
-        
         # 并行组内采样：将特征在 batch 维度重复 K 次，单次 forward 输出 (bs*K, T, 3)
         K = self.num_samples
         repeated_features = self._repeat_features(features, repeats=K)
         temperature = 0.0 if deterministic else float(self.temperature)
         
         with torch.no_grad():
-            outputs = transfuser_model(repeated_features, targets=None)
+            # 采样阶段与训练阶段尽量使用相同的模型接口（agent 本身）
+            outputs = self.model(repeated_features, targets=None)
             trajectories_flat = outputs['trajectory']  # (bs*K, T, 3)
             
             # 注入独立噪声以增强采样多样性（仅在非确定性模式）
             if temperature > 0:
                 # 位置噪声
-                position_noise = torch.randn_like(trajectories_flat[..., :2], device=trajectories_flat.device) * (1.0 * temperature)
+                position_noise = torch.randn_like(
+                    trajectories_flat[..., :2], device=trajectories_flat.device
+                ) * (0.5 * temperature)
                 trajectories_flat[..., :2] = trajectories_flat[..., :2] + position_noise
                 # 航向噪声
-                heading_noise = torch.randn_like(trajectories_flat[..., 2:3], device=trajectories_flat.device) * (0.3 * temperature)
+                heading_noise = torch.randn_like(
+                    trajectories_flat[..., 2:3], device=trajectories_flat.device
+                ) * (0.15 * temperature)
                 trajectories_flat[..., 2:3] = trajectories_flat[..., 2:3] + heading_noise
         
         # reshape 回 (bs, K, T, 3)
@@ -165,7 +164,7 @@ class GRPOTrainer:
         if not deterministic:
             import random
             import time
-            # 使用时间戳 + 随机数确保每次都不同
+            # 使用时间戳 + 随机数确保每次都不同（如需绝对可复现，可移除此块）
             seed = int(time.time() * 1000000) % (2**32) + random.randint(0, 100000)
             torch.manual_seed(seed)
             if torch.cuda.is_available():
@@ -175,14 +174,14 @@ class GRPOTrainer:
             outputs = transfuser_model(features, targets=None)
             trajectory = outputs['trajectory']  # (bs, T, 3)
             
-            # ✅ 添加额外噪声以增加采样多样性（双重保险）
+            # ✅ 添加额外噪声以增加采样多样性（双重保险，适度减小幅度）
             if not deterministic and temperature > 0:
-                # 位置噪声 (x, y) - 进一步增强强度到1.0米
-                position_noise = torch.randn_like(trajectory[..., :2]) * (1.0 * temperature)
+                # 位置噪声 (x, y)
+                position_noise = torch.randn_like(trajectory[..., :2]) * (0.5 * temperature)
                 trajectory[..., :2] = trajectory[..., :2] + position_noise
                 
-                # 航向噪声 (heading) - 增强到0.3弧度（~17度）
-                heading_noise = torch.randn_like(trajectory[..., 2:3]) * (0.3 * temperature)
+                # 航向噪声 (heading)
+                heading_noise = torch.randn_like(trajectory[..., 2:3]) * (0.15 * temperature)
                 trajectory[..., 2:3] = trajectory[..., 2:3] + heading_noise
         
         return trajectory
@@ -214,12 +213,10 @@ class GRPOTrainer:
         bs, K, T, _ = trajectories.shape
         device = trajectories.device
         
-        # ✅ 正确的GRPO实现：
-        # 1. 对每个采样轨迹计算其与专家轨迹的loss
-        # 2. 用advantage加权这些loss
-        # 3. 梯度引导模型输出更接近高reward的轨迹方向
-        
-        per_sample_losses = []
+        # ✅ 正确的 GRPO / Advantage-Weighted Regression 风格实现：
+        # 1. 将每个场景采样得到的 K 条轨迹视为 K 个“候选动作”
+        # 2. 对应地将 feature / target 展开成 bs*K 个样本
+        # 3. 使用优势 A(τ) 作为每个样本的权重，对监督 loss 做加权平均
         
         # ⚠️ 调试：打印第一次的信息
         if not hasattr(self, '_debug_printed'):
@@ -237,37 +234,57 @@ class GRPOTrainer:
         # ✅ 修复方案：只forward一次，然后用advantage来加权
         # GRPO的核心思想：根据采样轨迹的reward来调整学习强度
         
-        # Forward一次得到基础loss
-        predictions = self.model.forward(features, targets=targets)
+        # 1) 展开 features / targets 成 (bs*K, ...) 以便得到 per-sample loss
+        repeated_features = self._repeat_features(features, repeats=K)
+        repeated_targets: Dict[str, torch.Tensor] = {}
+        for key, value in targets.items():
+            if isinstance(value, torch.Tensor):
+                if value.dim() == 0:
+                    # 标量不重复
+                    repeated_targets[key] = value
+                else:
+                    repeated_targets[key] = torch.repeat_interleave(
+                        value, repeats=K, dim=0
+                    )
+            else:
+                repeated_targets[key] = value
+
+        # 2) 一次 forward 得到 (bs*K, T, 3) 的预测，计算逐样本监督 loss
+        predictions = self.model.forward(repeated_features, targets=repeated_targets)
+
+        if 'trajectory' not in predictions:
+            raise KeyError("model.forward 必须在输出字典中包含 'trajectory' 键")
+
+        pred_traj = predictions['trajectory']  # (bs*K, T, 3)
+        expert_traj = repeated_targets['trajectory']  # (bs*K, T, 3)
+
+        per_sample_loss = F.l1_loss(
+            pred_traj, expert_traj, reduction='none'
+        )  # (bs*K, T, 3)
+        per_sample_loss = per_sample_loss.mean(dim=(1, 2))  # (bs*K,)
+
+        # 基础监督 loss（未加权），用于监控
+        base_loss = per_sample_loss.mean()
+
+        # 3) 使用优势作为 sample weight（仅保留正优势，避免奖励差样本放大）
+        advantages_flat = advantages.reshape(-1).to(device)  # (bs*K,)
+
+        # 优势已在 RewardComputer 中做过标准化与裁剪，这里只取正部分
+        weights = torch.relu(advantages_flat)  # (bs*K,)
+
+        # 如果全为非正优势，则退化为均匀权重
+        if weights.sum() <= 0:
+            weights = torch.ones_like(weights, device=device)
+
+        # 归一化到和为 1，避免随 batch 大小变化
+        weights = weights / (weights.sum() + 1e-8)
+
+        # 优势加权的监督损失
+        weighted_loss = (per_sample_loss * weights).sum()
         
-        # 提取损失
-        if 'diffusion_loss' in predictions:
-            base_loss = predictions['diffusion_loss']
-        elif 'trajectory_loss' in predictions:
-            base_loss = predictions['trajectory_loss']
-        else:
-            # 手动计算L1损失
-            pred_traj = predictions['trajectory']
-            base_loss = F.l1_loss(pred_traj, targets['trajectory'], reduction='mean')
-        
-        # 如果loss是per-sample的，取mean
-        if base_loss.dim() > 0:
-            base_loss = base_loss.mean()
-        
-        # ✅ 用advantage的统计信息来调整loss
-        # GRPO思想：如果采样的轨迹都很好（advantage高），说明当前策略接近最优
-        #          如果采样的轨迹差异大（advantage std高），说明有改进空间
-        
-        advantage_mean = advantages.mean().item()
-        advantage_std = advantages.std().item()
-        
-        # 策略1: 用advantage_std调整学习强度
-        # std大 → 轨迹质量差异大 → 需要更强的学习信号
-        # std小 → 轨迹质量接近 → 已经收敛，减弱学习
-        advantage_scale = 1.0 + 0.5 * (advantage_std / 5.0)  # 归一化到合理范围
-        advantage_scale = max(0.5, min(advantage_scale, 2.0))  # 限制在[0.5, 2.0]
-        
-        weighted_loss = base_loss * advantage_scale
+        # 一些统计量用于日志
+        advantage_mean = float(advantages.mean().item())
+        advantage_std = float(advantages.std().item())
         
         # ✅ 轻量 KL 正则（参考策略输出 vs 当前输出）：使用轨迹的 L2/MSE 作为KL近似
         kl_loss_val = 0.0
@@ -300,20 +317,13 @@ class GRPOTrainer:
             'base_loss': base_loss.item() if isinstance(base_loss, torch.Tensor) else base_loss,
             'advantage_mean': advantage_mean,
             'advantage_std': advantage_std,
+            # 兼容旧版日志字段，便于现有可视化与打印代码复用
             'advantage_weight': advantage_mean,
-            'advantage_scale': advantage_scale,
+            'advantage_scale': 1.0,
             'num_trajectories': float(K),  # 使用了所有K条轨迹
             'kl_loss': kl_loss_val,
             'kl_coef': float(self.kl_coef),
         }
-        
-        # ⚠️ 调试：打印第一次的loss信息
-        if hasattr(self, '_debug_printed') and not hasattr(self, '_debug_loss_printed'):
-            print(f"  base_loss: {base_loss.item():.4f}")
-            print(f"  advantage_scale: {advantage_scale:.4f}")
-            print(f"  weighted_loss: {weighted_loss.item():.4f}")
-            print(f"  weighted_loss.requires_grad: {weighted_loss.requires_grad}\n")
-            self._debug_loss_printed = True
         
         return weighted_loss, loss_dict
     
@@ -321,7 +331,8 @@ class GRPOTrainer:
         self,
         features: Dict[str, torch.Tensor],
         targets: Dict[str, torch.Tensor],
-        optimizer: torch.optim.Optimizer
+        optimizer: torch.optim.Optimizer,
+        backward_fn: Callable[[torch.Tensor], None],
     ) -> Dict[str, float]:
         """
         执行一步 GRPO 训练
@@ -341,9 +352,6 @@ class GRPOTrainer:
                 features=features,
                 deterministic=False
             )
-        
-        # ✅ 立即清理显存（采样阶段的中间激活）
-        torch.cuda.empty_cache()
         
         # 2. 计算奖励
         expert_trajectory = targets['trajectory']

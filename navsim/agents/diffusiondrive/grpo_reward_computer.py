@@ -291,16 +291,20 @@ class GRPORewardComputer(nn.Module):
         Args:
             rewards: (bs, K) - K条轨迹的奖励
         Returns:
-            advantages: (bs, K) - 优势值
+            advantages: (bs, K) - 优势值（已做标准化与裁剪）
         """
-        # 组内归一化：A(τk) = R(τk) - mean(R)
+        # 1) 组内中心化：A(τk) = R(τk) - mean(R)
         mean_rewards = rewards.mean(dim=1, keepdim=True)  # (bs, 1)
         advantages = rewards - mean_rewards  # (bs, K)
-        
-        # ✅ 暂时禁用标准化，以观察原始优势分布
-        # 标准化会导致 advantage_std 固定为 ~1.0
-        # std_rewards = rewards.std(dim=1, keepdim=True) + 1e-8
-        # advantages = advantages / std_rewards
-        
+
+        # 2) 每个 batch 内按标准差归一化，避免数值尺度过大或过小
+        std_rewards = rewards.std(dim=1, keepdim=True)
+        std_rewards = std_rewards + 1e-8
+        advantages = advantages / std_rewards
+
+        # 3) 裁剪优势，避免极端样本主导训练
+        adv_clip = 5.0
+        advantages = torch.clamp(advantages, -adv_clip, adv_clip)
+
         return advantages
 
