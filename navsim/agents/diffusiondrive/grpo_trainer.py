@@ -367,7 +367,8 @@ class GRPOTrainer:
         rewards, reward_components = self.reward_computer.compute_rewards(
             trajectories=trajectories,
             expert_trajectory=expert_trajectory,
-            features=features
+            features=features,
+            targets=targets,
         )
 
         # 3. 计算优势

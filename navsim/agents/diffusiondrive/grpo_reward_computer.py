@@ -23,6 +23,7 @@ class GRPORewardComputer(nn.Module):
         beta: float = 0.5,   # 运动学可行性权重
         lambda_weight: float = 0.3,  # 交规合规性权重
         gamma: float = 0.2,  # 终点离散度权重（多样性惩罚）
+        drivable_weight: float = 1.0,  # drivable area 合规性权重（默认 0，不影响现有行为）
         max_acceleration: float = 4.0,  # 最大加速度 m/s^2
         max_steering_rate: float = 0.5,  # 最大转向角速率 rad/s
         max_speed: float = 15.0,  # 最大速度 m/s
@@ -33,6 +34,7 @@ class GRPORewardComputer(nn.Module):
         self.beta = beta
         self.lambda_weight = lambda_weight
         self.gamma = gamma
+        self.drivable_weight = drivable_weight
         self.max_acceleration = max_acceleration
         self.max_steering_rate = max_steering_rate
         self.max_speed = max_speed
@@ -170,7 +172,77 @@ class GRPORewardComputer(nn.Module):
         )
         
         return traffic_reward
-    
+
+    def compute_drivable_area_reward(
+        self,
+        trajectories: torch.Tensor,
+        bev_semantic_map: torch.Tensor = None,
+        lane_half_width: float = 4.5,
+    ) -> torch.Tensor:
+        """
+        基于 BEV 语义图的 drivable area 奖励（若无 BEV，则退化为基于横向偏移的近似）。
+
+        Args:
+            trajectories: (bs, K, T, 3) - K 条采样轨迹
+            bev_semantic_map: (bs, H, W) 或 (H, W) 的语义 BEV 图，label=1 为 drivable road
+            lane_half_width: 退化近似模式下的车道半宽（米）
+        Returns:
+            rewards: (bs, K) - drivable area 奖励（越大越好）
+        """
+        bs, K, T, _ = trajectories.shape
+
+        # 1) 若提供了 BEV 语义图，则优先使用 BEV-based 奖励
+        if bev_semantic_map is not None:
+            # bev_semantic_map: (bs, H, W) 或 (H, W)
+            if bev_semantic_map.dim() == 2:
+                bev_semantic_map = bev_semantic_map.unsqueeze(0)  # (1, H, W)
+
+            bev_semantic_map = bev_semantic_map.to(trajectories.device)
+            bs_bev, H, W = bev_semantic_map.shape
+
+            # 若只有一个 BEV 图，扩展到 batch 维
+            if bs_bev == 1 and bs > 1:
+                bev_semantic_map = bev_semantic_map.expand(bs, -1, -1)
+
+            # 取出轨迹的 (x, y)
+            positions = trajectories[..., :2]  # (bs, K, T, 2)
+            x = positions[..., 0]  # (bs, K, T)
+            y = positions[..., 1]  # (bs, K, T)
+
+            # 简单近似映射到 BEV 像素坐标：
+            # 假设 BEV 以图像中心为 ego 附近，1 像素 ~ 1 米
+            row = (-x + H / 2.0).round().long()  # x 向前 → 行索引减小
+            col = (y + W / 2.0).round().long()   # y 向左 → 列索引增加
+
+            row = torch.clamp(row, 0, H - 1)
+            col = torch.clamp(col, 0, W - 1)
+
+            # 展平索引并从 BEV 中取 label
+            row_flat = row.view(bs, -1)
+            col_flat = col.view(bs, -1)
+            b_idx = torch.arange(bs, device=trajectories.device).view(bs, 1).expand_as(row_flat)
+
+            bev_labels = bev_semantic_map.long()
+            labels_flat = bev_labels[b_idx, row_flat, col_flat]  # (bs, K*T)
+            labels = labels_flat.view(bs, K, T)
+
+            # TransfuserConfig 里 label=1 是 road（可行驶区域）
+            inside = (labels == 1)
+            drivable_ratio = inside.float().mean(dim=-1)  # (bs, K)
+
+            # 奖励：在 drivable 区域内的时间比例，范围 [0,1]
+            return drivable_ratio
+
+        # 2) 退回旧实现：用横向偏移近似 drivable area（和你之前的一致）
+        positions = trajectories[..., :2]
+        lateral_y = positions[..., 1]  # (bs, K, T)
+        lateral_abs = torch.abs(lateral_y)
+        overflow = torch.clamp(lateral_abs - lane_half_width, min=0.0)  # (bs, K, T)
+        mean_overflow = overflow.mean(dim=-1)  # (bs, K)
+        drivable_reward = -mean_overflow
+
+        return drivable_reward
+
     def compute_endpoint_diversity_penalty(
         self, 
         trajectories: torch.Tensor
@@ -243,7 +315,8 @@ class GRPORewardComputer(nn.Module):
         self,
         trajectories: torch.Tensor,
         expert_trajectory: torch.Tensor,
-        features: Dict[str, torch.Tensor] = None
+        features: Dict[str, torch.Tensor] = None,
+        targets: Dict[str, torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, Dict[str, torch.Tensor]]:
         """
         计算完整的 GRPO 奖励
@@ -256,19 +329,27 @@ class GRPORewardComputer(nn.Module):
             reward_components: 各个奖励分量的字典
         """
         # 计算各个奖励分量
-        similarity_reward = self.compute_similarity_reward(
-            trajectories, expert_trajectory
-        )
+        similarity_reward = self.compute_similarity_reward(trajectories, expert_trajectory)
         kinematic_reward = self.compute_kinematic_feasibility(trajectories)
         traffic_reward = self.compute_traffic_rule_reward(trajectories, features)
         diversity_penalty = self.compute_endpoint_diversity_penalty(trajectories)
+
+        bev_semantic_map = None
+        if targets is not None and "bev_semantic_map" in targets:
+            bev_semantic_map = targets["bev_semantic_map"]
+
+        drivable_reward = self.compute_drivable_area_reward(
+            trajectories=trajectories,
+            bev_semantic_map=bev_semantic_map,
+        )
         
         # 组合总奖励
         total_rewards = (
             self.alpha * similarity_reward +
             self.beta * kinematic_reward +
             self.lambda_weight * traffic_reward +
-            self.gamma * diversity_penalty
+            self.gamma * diversity_penalty +
+            self.drivable_weight * drivable_reward
         )
         
         # 返回分量用于记录
@@ -276,6 +357,7 @@ class GRPORewardComputer(nn.Module):
             'similarity': similarity_reward,
             'kinematic': kinematic_reward,
             'traffic': traffic_reward,
+            'drivable': drivable_reward,
             'diversity_penalty': diversity_penalty,
             'total': total_rewards
         }

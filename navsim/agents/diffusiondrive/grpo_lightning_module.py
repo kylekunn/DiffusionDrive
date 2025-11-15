@@ -165,7 +165,8 @@ class GRPOLightningModule(pl.LightningModule):
         rewards, reward_components = self.reward_computer.compute_rewards(
             trajectories=trajectories,
             expert_trajectory=targets['trajectory'],
-            features=features
+            features=features,
+            targets=targets,
         )
         
         # 记录验证指标

@@ -78,15 +78,15 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     grpo.trainer.temperature=1.0 \
     grpo.trainer.clip_grad_norm=1.0 \
     grpo.trainer.kl_coef=0.5 \
-    grpo.trainer.num_samples=2 \
+    grpo.trainer.num_samples=6 \
     dataloader.params.batch_size=6 \
     dataloader.params.num_workers=8 \
     grpo.trainer.accumulation_steps=16 \
-    trainer.params.limit_val_batches=0 \
     trainer.params.strategy=ddp \
     trainer.params.precision=32 \
-    trainer.params.max_epochs=300 \
-    +debug_train_size=100
+    trainer.params.max_epochs=30
+    # trainer.params.limit_val_batches=0
+    # +debug_train_size=100
 
 if [ $? -eq 0 ]; then
     echo "=========================================="
