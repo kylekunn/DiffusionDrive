@@ -63,7 +63,7 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     force_cache_computation=False \
     agent.config.bkb_path="$RESNET_MODEL_PATH" \
     agent.config.plan_anchor_path="$KMEANS_PATH" \
-    agent.lr=0.0002 \
+    agent.lr=0.0001 \
     pretrained_checkpoint="$PRETRAINED_CHECKPOINT" \
     swanlab.enable=True \
     swanlab.init.project="DiffusionDrive-GRPO" \
@@ -86,9 +86,11 @@ HYDRA_FULL_ERROR=1 python -u navsim/planning/script/run_grpo_training.py \
     trainer.params.strategy=ddp \
     trainer.params.precision=32 \
     trainer.params.max_epochs=50
-    # trainer.params.max_epochs=30 \
-    #        # 训练集 85109, 验证集 18179
-        # +debug_train_size=10 \
+    # 过拟合实验
+    # trainer.params.max_epochs=200 \
+    # +debug_train_size=100 \
+    # grpo.trainer.kl_coef=0.0 \
+    # grpo.trainer.num_samples=1 
 
 if [ $? -eq 0 ]; then
     echo "=========================================="

@@ -279,6 +279,15 @@ class GRPOTrainer:
         # 归一化到和为 1，避免随 batch 大小变化
         weights = weights / (weights.sum() + 1e-8)
 
+        # # 过拟合实验
+        # # 3) 纯监督过拟合 sanity check：使用均匀权重（暂时忽略 advantage）
+        # #    这样可以验证数据管线与模型在小数据集上是否可正常收敛
+        # weights = torch.ones_like(per_sample_loss, device=device)  # (bs*K,)
+        # weights = weights / weights.numel()
+
+        # # 监督损失（均匀加权）
+        # weighted_loss = (per_sample_loss * weights).sum()
+
         # 优势加权的监督损失
         weighted_loss = (per_sample_loss * weights).sum()
         
