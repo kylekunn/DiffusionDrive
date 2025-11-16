@@ -20,19 +20,6 @@ use_cache_without_dataset: false # load the training samples from the cache. sce
 force_cache_computation: true
 seed: 0
 
-swanlab:
-  enable: false
-  login_token: ${oc.env:SWANLAB_API_KEY,}
-  init:
-    project: DiffusionDrive
-    run_name: ${experiment_uid}
-    experiment_name: ${experiment_name}
-    config:
-      seed: ${seed}
-      batch_size: ${dataloader.params.batch_size}
-      max_epochs: ${trainer.params.max_epochs}
-      experiment_name: ${experiment_name}
-
 dataloader:
   params:
     batch_size: 48  # number of samples per batch

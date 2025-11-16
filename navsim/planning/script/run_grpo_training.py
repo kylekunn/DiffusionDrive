@@ -231,10 +231,12 @@ def main(cfg: DictConfig) -> None:
     print("🏋️ 构建 PyTorch Lightning Trainer...")
 
     # ✅ 每个 epoch 保存一个 ckpt：使用 Lightning 的 ModelCheckpoint
+    # 自定义 filename，去掉默认的 "epoch=...-step=..." 里的等号
     checkpoint_callback = ModelCheckpoint(
-        save_last=False,          # 不单独保存 last.ckpt，仅按 epoch 保存
-        save_top_k=-1,            # 保存所有 checkpoint
-        every_n_epochs=1,         # 每个 epoch 结束保存一次
+        filename="epoch{epoch:02d}-step{step}",  # 不含等号的命名格式
+        save_last=False,                         # 不单独保存 last.ckpt，仅按 epoch 保存
+        save_top_k=-1,                           # 保存所有 checkpoint
+        every_n_epochs=1,                        # 每个 epoch 结束保存一次
         save_on_train_epoch_end=True,
     )
     callbacks = agent.get_training_callbacks()

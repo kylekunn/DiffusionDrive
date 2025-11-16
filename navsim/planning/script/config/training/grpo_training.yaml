@@ -31,23 +31,9 @@ pretrained_checkpoint: null  # 通过命令行指定
 # 随机种子
 seed: 42
 
-# SwanLab 日志配置
-swanlab:
-  enable: true
-  login_token: ${oc.env:SWANLAB_API_KEY,}
-  init:
-    project: DiffusionDrive-GRPO
-    run_name: ${experiment_uid}
-    experiment_name: ${experiment_name}
-    config:
-      seed: ${seed}
-      batch_size: ${dataloader.params.batch_size}
-      max_epochs: ${trainer.params.max_epochs}
-      experiment_name: ${experiment_name}
-
 # WandB 日志配置
 wandb:
-  enable: true  # 默认关闭，需要时手动开启
+  enable: true
   api_key: ${oc.env:WANDB_API_KEY,}
   init:
     project: "DiffusionDrive-GRPO"

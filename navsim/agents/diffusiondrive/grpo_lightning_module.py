@@ -33,7 +33,6 @@ class GRPOLightningModule(pl.LightningModule):
         Args:
             agent: DiffusionDrive agent
             grpo_config: GRPO 配置字典
-            swanlab_context: SwanLab 日志上下文
             wandb_context: WandB 日志上下文
         """
         super().__init__()
@@ -178,9 +177,6 @@ class GRPOLightningModule(pl.LightningModule):
                 sync_dist=True,
                 batch_size=batch_size
             )
-        
-        # SwanLab 记录
-        self._log_to_swanlab(val_metrics, "val")
     
     def configure_optimizers(self):
         """配置优化器"""

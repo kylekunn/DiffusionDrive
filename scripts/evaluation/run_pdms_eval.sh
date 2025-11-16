@@ -11,7 +11,8 @@ MAP_ROOT="/home/kun/code/DiffusionDrive/data/maps"
 # 预训练模型路径（必须提供）
 # 这是标准训练得到的模型，将作为 GRPO 微调的起点
 # PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/diffusiondrive_navsim_88p1_PDMS"
-PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/my_ckpt"  # 预训练from scrach
+PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/experiments/grpo_diffusiondrive_2025.11.16.08.21.03/2025.11.16.08.21.19/lightning_logs/version_0/checkpoints/epoch5-step532.ckpt"
+# PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/my_ckpt"  # 预训练from scrach
 # PRETRAINED_CHECKPOINT="/home/kun/code/DiffusionDrive/data/checkpoints/epoch5-step532.ckpt"  # grpo_diffusiondrive_2025.11.15.19.27.03
 
 # 抑制 OpenSSL 3.x legacy provider 警告
