@@ -25,7 +25,6 @@ class GRPOLightningModule(pl.LightningModule):
         self,
         agent: AbstractAgent,
         grpo_config: Dict[str, Any],
-        swanlab_context: Optional[Dict[str, Any]] = None,
         wandb_context: Optional[Dict[str, Any]] = None
     ):
         """
@@ -39,7 +38,6 @@ class GRPOLightningModule(pl.LightningModule):
         """
         super().__init__()
         self.agent = agent
-        self._swanlab_context = swanlab_context or {}
         self._wandb_context = wandb_context or {}
         
         # 使用手动优化模式，因为 GRPO 需要自定义优化流程
@@ -124,15 +122,6 @@ class GRPOLightningModule(pl.LightningModule):
                 sync_dist=True,
                 batch_size=batch_size
             )
-        
-        # SwanLab 记录 - 需要将 Tensor 转换为 float
-        swanlab_metrics = {}
-        for key, value in metrics.items():
-            if isinstance(value, torch.Tensor):
-                swanlab_metrics[key] = value.item()
-            else:
-                swanlab_metrics[key] = value
-        self._log_to_swanlab(swanlab_metrics, "train")
         
         # ✅ 清晰打印关键指标（每个step一行）
         self._print_training_metrics(batch_idx, metrics)
@@ -280,73 +269,6 @@ class GRPOLightningModule(pl.LightningModule):
         if lr_scheduler is not None:
             lr_scheduler.step()
     
-    def _log_to_swanlab(self, metrics: Dict[str, float], logging_prefix: str) -> None:
-        """
-        记录到 SwanLab 和 WandB
-        
-        Args:
-            metrics: 指标字典
-            logging_prefix: 日志前缀
-        """
-        if not metrics:
-            return
-        
-        # ✅ 记录到 SwanLab
-        if self._swanlab_context:
-            self._log_to_swanlab_impl(metrics, logging_prefix)
-        
-        # ✅ 记录到 WandB
-        if self._wandb_context:
-            self._log_to_wandb_impl(metrics, logging_prefix)
-    
-    def _log_to_swanlab_impl(self, metrics: Dict[str, float], logging_prefix: str) -> None:
-        """
-        实际记录到 SwanLab
-        
-        Args:
-            metrics: 指标字典
-            logging_prefix: 日志前缀
-        """
-        trainer = getattr(self, "trainer", None)
-        if trainer is not None and hasattr(trainer, "is_global_zero") and not trainer.is_global_zero:
-            return
-        
-        run = self._swanlab_context.get("run")
-        module = self._swanlab_context.get("module")
-        log_fn = self._swanlab_context.get("log_fn")
-        
-        payload: Dict[str, float] = {}
-        for key, value in metrics.items():
-            if value is None:
-                continue
-            if isinstance(value, (float, int)):
-                payload[f"{logging_prefix}/{key}"] = float(value)
-            elif hasattr(value, 'item'):
-                try:
-                    payload[f"{logging_prefix}/{key}"] = float(value.item())
-                except (TypeError, ValueError):
-                    continue
-        
-        if not payload:
-            return
-        
-        payload.setdefault("epoch", float(self.current_epoch))
-        step_value = int(getattr(self, "global_step", 0))
-        
-        if callable(log_fn):
-            log_fn(payload, step=step_value)
-            return
-        
-        if run is not None:
-            log_method = getattr(run, "log", None)
-            if callable(log_method):
-                log_method(payload, step=step_value)
-                return
-        
-        if module is not None:
-            module_log = getattr(module, "log", None)
-            if callable(module_log):
-                module_log(payload, step=step_value)
     
     def _log_to_wandb_impl(self, metrics: Dict[str, float], logging_prefix: str) -> None:
         """
@@ -383,7 +305,10 @@ class GRPOLightningModule(pl.LightningModule):
                 return
             
             payload["epoch"] = float(self.current_epoch)
-            payload["step"] = int(getattr(self, "global_step", 0))
+            # 使用“有效梯度 step”作为横轴：global_step / accumulation_steps
+            accum_steps = getattr(getattr(self, "grpo_trainer", None), "accumulation_steps", 1) or 1
+            raw_step = int(getattr(self, "global_step", 0))
+            payload["step"] = raw_step // accum_steps
             
             wandb.log(payload)
         except Exception as e:

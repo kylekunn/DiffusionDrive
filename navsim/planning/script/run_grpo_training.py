@@ -13,6 +13,7 @@ from hydra.utils import instantiate
 from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import DataLoader, Subset
 import pytorch_lightning as pl
+from pytorch_lightning.callbacks import ModelCheckpoint
 
 from navsim.agents.abstract_agent import AbstractAgent
 from navsim.common.dataclasses import SceneFilter
@@ -122,75 +123,7 @@ def main(cfg: DictConfig) -> None:
         agent.load_state_dict(state_dict, strict=False)
         print("✅ 预训练权重加载完成")
     
-    # 初始化 SwanLab 日志
     print("📊 初始化日志系统...")
-    swanlab_run = None
-    swanlab_module = None
-    swanlab_context = {}
-    
-    if "swanlab" in cfg and cfg.swanlab.get("enable", False):
-        try:
-            import swanlab as _swanlab
-        except ImportError as exc:
-            raise ImportError(
-                "需要安装 SwanLab: pip install swanlab"
-            ) from exc
-        
-        swanlab_module = _swanlab
-        swanlab_cfg = OmegaConf.to_container(cfg.swanlab, resolve=True) or {}
-        if not isinstance(swanlab_cfg, dict):
-            swanlab_cfg = {}
-        
-        login_token = swanlab_cfg.get("login_token")
-        if login_token:
-            _swanlab.login(login_token)
-        
-        init_kwargs = swanlab_cfg.get("init", {}) or {}
-        if not isinstance(init_kwargs, dict):
-            init_kwargs = dict(init_kwargs)
-        
-        init_config = init_kwargs.get("config", {}) or {}
-        if not isinstance(init_config, dict):
-            init_config = dict(init_config)
-        
-        # 添加 GRPO 配置到日志
-        init_config.setdefault("seed", cfg.seed)
-        init_config.setdefault("batch_size", cfg.dataloader.params.batch_size)
-        init_config.setdefault("max_epochs", cfg.trainer.params.max_epochs)
-        init_config.setdefault("grpo_num_samples", cfg.grpo.trainer.num_samples)
-        init_config.setdefault("grpo_alpha", cfg.grpo.reward.alpha)
-        init_config.setdefault("grpo_beta", cfg.grpo.reward.beta)
-        # ✅ 记录更多关键超参
-        init_config.setdefault("agent_lr", cfg.agent.lr)
-        init_config.setdefault("grpo_temperature", cfg.grpo.trainer.temperature)
-        init_config.setdefault("grpo_accumulation_steps", cfg.grpo.trainer.accumulation_steps)
-        init_config.setdefault("grpo_clip_grad_norm", cfg.grpo.trainer.clip_grad_norm)
-        init_config.setdefault("grpo_lambda_weight", cfg.grpo.reward.lambda_weight)
-        init_config.setdefault("grpo_gamma", cfg.grpo.reward.gamma)
-        init_config.setdefault("trainer_strategy", cfg.trainer.params.strategy)
-        init_config.setdefault("trainer_precision", cfg.trainer.params.precision)
-        init_config.setdefault("dataloader_num_workers", cfg.dataloader.params.num_workers)
-        init_kwargs["config"] = init_config
-        
-        try:
-            signature = inspect.signature(_swanlab.init)
-        except (TypeError, ValueError):
-            signature = None
-        
-        if signature is not None:
-            has_var_kwargs = any(param.kind == inspect.Parameter.VAR_KEYWORD for param in signature.parameters.values())
-            if not has_var_kwargs:
-                allowed_keywords = {
-                    name
-                    for name, param in signature.parameters.items()
-                    if param.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
-                }
-                init_kwargs = {k: v for k, v in init_kwargs.items() if k in allowed_keywords}
-        
-        swanlab_run = _swanlab.init(**init_kwargs)
-        swanlab_context = {"run": swanlab_run, "module": _swanlab}
-        print("✅ SwanLab 初始化完成")
-    
     # ✅ 初始化 WandB 日志
     wandb_context = {}
     
@@ -249,7 +182,6 @@ def main(cfg: DictConfig) -> None:
     lightning_module = GRPOLightningModule(
         agent=agent,
         grpo_config=grpo_config,
-        swanlab_context=swanlab_context,
         wandb_context=wandb_context,
     )
     
@@ -297,7 +229,18 @@ def main(cfg: DictConfig) -> None:
     
     # 构建 Trainer
     print("🏋️ 构建 PyTorch Lightning Trainer...")
-    trainer = pl.Trainer(**cfg.trainer.params, callbacks=agent.get_training_callbacks())
+
+    # ✅ 每个 epoch 保存一个 ckpt：使用 Lightning 的 ModelCheckpoint
+    checkpoint_callback = ModelCheckpoint(
+        save_last=False,          # 不单独保存 last.ckpt，仅按 epoch 保存
+        save_top_k=-1,            # 保存所有 checkpoint
+        every_n_epochs=1,         # 每个 epoch 结束保存一次
+        save_on_train_epoch_end=True,
+    )
+    callbacks = agent.get_training_callbacks()
+    callbacks.append(checkpoint_callback)
+
+    trainer = pl.Trainer(**cfg.trainer.params, callbacks=callbacks)
     
     # 开始训练
     print("\n" + "="*60)
@@ -311,15 +254,6 @@ def main(cfg: DictConfig) -> None:
             val_dataloaders=val_dataloader,
         )
     finally:
-        if swanlab_run is not None:
-            finish_fn = getattr(swanlab_run, "finish", None)
-            if callable(finish_fn):
-                finish_fn()
-            elif swanlab_module is not None:
-                module_finish = getattr(swanlab_module, "finish", None)
-                if callable(module_finish):
-                    module_finish()
-        
         # ✅ 结束 WandB
         if wandb_context:
             try:
